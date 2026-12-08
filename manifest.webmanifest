@@ -1,0 +1,11 @@
+{
+  "name": "Jornada · control horario",
+  "short_name": "Jornada",
+  "lang": "es",
+  "start_url": "./index.html#/hoy",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F5F0E8",
+  "theme_color": "#F5F0E8",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

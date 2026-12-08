@@ -1,0 +1,1292 @@
+/* Jornada · control horario e imputación de horas
+   Datos guardados en este navegador (localStorage) y, si quieres, en un archivo .json (Archivo › Guardar). */
+(function () {
+  'use strict';
+
+  // ───────────────────────── Utilidades ─────────────────────────
+  const $ = (s, r) => (r || document).querySelector(s);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const pad = (n) => String(n).padStart(2, '0');
+  const iso = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+  const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
+  const todayISO = () => iso(new Date());
+  const dow = (s) => parse(s).getDay(); // 0 domingo
+  const isWeekday = (s) => { const w = dow(s); return w >= 1 && w <= 5; };
+  const monday = (s) => { const w = dow(s); return addDays(s, w === 0 ? -6 : 1 - w); };
+  const round2 = (x) => Math.round(x * 100) / 100;
+  const fnum = (x, dec) => { const f = Math.pow(10, dec == null ? 2 : dec); return (Math.round(x * f) / f).toLocaleString('es-ES', { maximumFractionDigits: dec == null ? 2 : dec }); };
+  const fh = (x, dec) => fnum(x || 0, dec) + ' h';
+  const sg = (x, dec) => { const r = Math.round(x * 100) / 100; return (r > 0 ? '+' : r < 0 ? '−' : '±') + fh(Math.abs(r), dec); };
+  const signCls = (x) => (x > 0.001 ? 'pos' : x < -0.001 ? 'neg' : '');
+  const hm = (x) => { let h = Math.floor(x + 1e-9); let m = Math.round((x - h) * 60); if (m === 60) { h++; m = 0; } return h + ':' + pad(m); };
+  const hm2 = (x) => { const s = hm(x); return s.length === 4 ? '0' + s : s; };
+  const toH = (str) => { if (!str) return NaN; const [h, m] = str.split(':').map(Number); return h + (m || 0) / 60; };
+  const dur = (x) => { const h = Math.floor(x); const m = Math.round((x - h) * 60); return h + ' h ' + pad(m) + ' min'; };
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  const DIAS3 = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  const DIA1 = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const MES1 = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const longDate = (s) => { const d = parse(s); return cap(DIAS[d.getDay()]) + ', ' + d.getDate() + ' de ' + MESES[d.getMonth()]; };
+  const shortDate = (s) => { const d = parse(s); return d.getDate() + ' ' + MESES[d.getMonth()].slice(0, 3); };
+  const isoWeek = (s) => { const d = parse(s); d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7)); const w1 = new Date(d.getFullYear(), 0, 4); return 1 + Math.round(((d - w1) / 864e5 - 3 + ((w1.getDay() + 6) % 7)) / 7); };
+
+  const PALETTE = ['#7C8A64', '#B5835A', '#6F7C8C', '#C2A878', '#8C7480', '#9AA38A', '#A07060', '#5F7A78', '#B49A6A', '#7A6A58', '#8E9C7A', '#A88B7A', '#6B7F95', '#9C8C5C'];
+  const hash = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); };
+
+  // ───────────────────────── Estado ─────────────────────────
+  const KEY = 'jornada.datos.v1';
+  const DEFAULT_TASKS = ['Proyecto de Ejecución', 'Proyecto de Ejecución - Planos', 'Proyecto Básico', 'Proyecto Básico - Planos', 'Anteproyecto - Planos', '3D Exterior', '3D Interior', 'Comercialización', 'Comercialización - Fichas', 'Dirección de Obra', 'Proyecto de Actividad', 'Levantamiento', 'Reunión', 'Varios'];
+  const DEFAULT_ABS = [
+    { name: 'Vacaciones', subtract: false },
+    { name: 'Festivo', subtract: false },
+    { name: 'Enfermo', subtract: false },
+    { name: 'Médico', subtract: false },
+    { name: 'Asuntos propios', subtract: true }
+  ];
+  function defaults() {
+    return {
+      app: 'Jornada', version: 1,
+      settings: {
+        jornada: [{ from: '2000-01-01', h: 8 }],
+        vacDays: 22, vacByYear: {},
+        horario: { m1: '09:00', m2: '14:00', t1: '15:30', t2: '18:30' },
+        absTypes: DEFAULT_ABS.map((x) => Object.assign({}, x)),
+        tasks: DEFAULT_TASKS.slice(), tasksArchived: [],
+        round: 15,
+        autosave: true
+      },
+      entries: [], absences: [], projects: {}, running: null
+    };
+  }
+  let S = load();
+  let fileHandle = null, fileName = null, dirty = false;
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) return normalize(JSON.parse(raw));
+    } catch (e) { console.warn(e); }
+    return defaults();
+  }
+  function normalize(d) {
+    const def = defaults();
+    const out = Object.assign(def, d);
+    out.settings = Object.assign(defaults().settings, d.settings || {});
+    out.settings.horario = Object.assign(defaults().settings.horario, (d.settings || {}).horario || {});
+    if (!Array.isArray(out.settings.jornada) || !out.settings.jornada.length) out.settings.jornada = defaults().settings.jornada;
+    out.settings.round = 15; // registros siempre en múltiplos de 15 min
+    if (!Array.isArray(out.settings.tasksArchived)) out.settings.tasksArchived = [];
+    out.entries = Array.isArray(d.entries) ? d.entries : [];
+    out.absences = Array.isArray(d.absences) ? d.absences : [];
+    out.projects = d.projects && typeof d.projects === 'object' ? d.projects : {};
+    return out;
+  }
+  let IDX = null;
+  function persist(opts) {
+    IDX = null;
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('No se pudo guardar en el navegador: ' + e.message); }
+    if (!(opts && opts.clean)) { dirty = true; maybeAutosave(); }
+    updateFileBadge();
+  }
+
+  // ───────────────────────── Índices y cálculos ─────────────────────────
+  function index() {
+    if (IDX) return IDX;
+    const byDate = new Map();
+    const get = (d) => { let o = byDate.get(d); if (!o) { o = { entries: [], abs: [] }; byDate.set(d, o); } return o; };
+    for (const e of S.entries) get(e.date).entries.push(e);
+    for (const a of S.absences) get(a.date).abs.push(a);
+    for (const o of byDate.values()) o.entries.sort((a, b) => a.start - b.start);
+    const years = new Set();
+    for (const d of byDate.keys()) years.add(+d.slice(0, 4));
+    years.add(new Date().getFullYear());
+    IDX = { byDate, years: [...years].sort() };
+    return IDX;
+  }
+  const absType = (name) => S.settings.absTypes.find((t) => t.name === name) || { name, subtract: false };
+  function jornadaFor(date) {
+    let h = 8;
+    const list = S.settings.jornada.slice().sort((a, b) => (a.from < b.from ? -1 : 1));
+    for (const j of list) if (j.from <= date) h = j.h;
+    return h;
+  }
+  const curJornada = () => jornadaFor(todayISO());
+  const entryHours = (e) => Math.max(0, e.end - e.start);
+
+  /* Bolsa del día = horas trabajadas − horas esperadas.
+     Esperadas = jornada en laborables (L–V), 0 en fin de semana.
+     Ausencia de día completo que no resta → esperadas 0. Ausencia parcial → resta sus horas de las esperadas.
+     Ausencia marcada «resta de la bolsa» (p. ej. Asuntos propios) → no cambia las esperadas. */
+  function day(date) {
+    const o = index().byDate.get(date) || { entries: [], abs: [] };
+    const worked = o.entries.reduce((a, e) => a + entryHours(e), 0);
+    let expected = isWeekday(date) ? jornadaFor(date) : 0;
+    let fullAbs = false;
+    for (const a of o.abs) {
+      const t = absType(a.type);
+      if (t.subtract) continue;
+      if (a.hours == null) { expected = 0; fullAbs = true; } else expected = Math.max(0, expected - a.hours);
+    }
+    const has = o.entries.length > 0 || o.abs.length > 0;
+    return { date, entries: o.entries, abs: o.abs, worked, expected, has, fullAbs, bolsa: has ? worked - expected : 0 };
+  }
+  function yearStats(y, until) {
+    const end = until || (y === new Date().getFullYear() ? todayISO() : y + '-12-31');
+    let bolsa = 0, worked = 0, days = 0;
+    const months = Array.from({ length: 12 }, () => ({ worked: 0, bolsa: 0, expected: 0, has: false }));
+    const missing = [];
+    const first = [...index().byDate.keys()].sort()[0] || todayISO();
+    for (let d = y + '-01-01'; d <= end && d.slice(0, 4) === String(y); d = addDays(d, 1)) {
+      const x = day(d);
+      const m = +d.slice(5, 7) - 1;
+      if (x.has) {
+        bolsa += x.bolsa; months[m].bolsa += x.bolsa; months[m].has = true;
+        worked += x.worked; months[m].worked += x.worked;
+        if (x.worked > 0) days++;
+        months[m].expected += x.expected;
+      } else if (isWeekday(d) && d < todayISO() && d >= first) {
+        missing.push(d);
+        months[m].expected += jornadaFor(d);
+      }
+    }
+    return { bolsa, worked, days, months, missing };
+  }
+  function vacTotal(y) { return S.settings.vacByYear[y] != null ? S.settings.vacByYear[y] : S.settings.vacDays; }
+  function vacUsed(y) {
+    let n = 0; const dates = [];
+    for (const a of S.absences) {
+      if (a.type !== 'Vacaciones') continue;
+      const vy = a.vacYear || +a.date.slice(0, 4);
+      if (vy !== y || !isWeekday(a.date)) continue;
+      const amt = a.hours == null ? 1 : a.hours / jornadaFor(a.date);
+      n += amt; dates.push(a.date);
+    }
+    return { n: round2(n), dates: dates.sort() };
+  }
+  function projectNames() {
+    const set = new Map();
+    for (const e of S.entries) { const p = set.get(e.project) || { name: e.project, hours: 0, last: '' }; p.hours += entryHours(e); if (e.date > p.last) p.last = e.date; set.set(e.project, p); }
+    for (const n of Object.keys(S.projects)) if (!set.has(n)) set.set(n, { name: n, hours: 0, last: '' });
+    return [...set.values()];
+  }
+  function activeProjects() {
+    return projectNames().filter((p) => !(S.projects[p.name] && S.projects[p.name].archived)).sort((a, b) => (b.last > a.last ? 1 : b.last < a.last ? -1 : a.name.localeCompare(b.name)));
+  }
+  function colorOf(name) {
+    const meta = S.projects[name];
+    if (meta && meta.color) return meta.color;
+    return PALETTE[hash(name || '') % PALETTE.length];
+  }
+  function taskNames() {
+    const c = new Map();
+    for (const t of S.settings.tasks) c.set(t, 0);
+    for (const e of S.entries) if (e.task) c.set(e.task, (c.get(e.task) || 0) + 1);
+    const arch = new Set(S.settings.tasksArchived || []);
+    return [...c.entries()].filter((x) => !arch.has(x[0])).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+  }
+  function recentCombos(n) {
+    const seen = new Set(); const out = [];
+    const list = S.entries.slice().sort((a, b) => (a.date + hm2(a.start) < b.date + hm2(b.start) ? 1 : -1));
+    for (const e of list) {
+      const k = e.project + '|' + (e.task || '');
+      if (seen.has(k) || (S.projects[e.project] && S.projects[e.project].archived) || (S.settings.tasksArchived || []).includes(e.task)) continue;
+      seen.add(k); out.push({ project: e.project, task: e.task || '' });
+      if (out.length >= n) break;
+    }
+    return out;
+  }
+  const shortProj = (p) => p.replace(/^\d{2}-\d{3}\s+/, '');
+  const shortTask = (t) => (t || '').replace(/^Proyecto (de )?/, '').replace(/ - Planos$/, '');
+
+  // ───────────────────────── Archivo (Nuevo / Abrir / Guardar) ─────────────────────────
+  const hasFS = 'showSaveFilePicker' in window && 'showOpenFilePicker' in window;
+  const FILE_TYPES = [{ description: 'Registro de jornada (JSON)', accept: { 'application/json': ['.json'] } }];
+
+  // Guardar el «handle» del archivo en IndexedDB para recordarlo entre sesiones
+  function idb() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('jornada', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+  }
+  async function kvSet(k, v) { try { const db = await idb(); await new Promise((res, rej) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); } catch (e) { /* sin IndexedDB */ } }
+  async function kvGet(k) { try { const db = await idb(); return await new Promise((res) => { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result); r.onerror = () => res(null); }); } catch (e) { return null; } }
+
+  function snapshot() {
+    return JSON.stringify(Object.assign({}, S, { app: 'Jornada', version: 1, savedAt: new Date().toISOString() }), null, 1);
+  }
+  async function writeTo(handle) {
+    if (handle.queryPermission && (await handle.queryPermission({ mode: 'readwrite' })) !== 'granted') {
+      if ((await handle.requestPermission({ mode: 'readwrite' })) !== 'granted') throw new Error('Sin permiso para escribir en el archivo.');
+    }
+    const w = await handle.createWritable();
+    await w.write(snapshot());
+    await w.close();
+  }
+  function download(name, text, type) {
+    const blob = new Blob([text], { type: type || 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  async function fileSave() {
+    if (fileHandle) {
+      try { await writeTo(fileHandle); dirty = false; updateFileBadge(); toast('Guardado en ' + fileName); return; }
+      catch (e) { if (e.name === 'AbortError') return; toast(e.message); }
+    }
+    return fileSaveAs();
+  }
+  async function fileSaveAs() {
+    const suggested = (fileName || 'ControlHoras_' + new Date().getFullYear() + '.json');
+    if (hasFS) {
+      try {
+        const h = await window.showSaveFilePicker({ suggestedName: suggested, types: FILE_TYPES });
+        await writeTo(h);
+        fileHandle = h; fileName = h.name; dirty = false; kvSet('file', h);
+        updateFileBadge(); toast('Guardado en ' + fileName);
+      } catch (e) { if (e.name !== 'AbortError') toast('No se pudo guardar: ' + e.message); }
+    } else {
+      download(suggested, snapshot());
+      fileName = suggested; dirty = false; updateFileBadge();
+      toast('Archivo descargado: ' + suggested);
+    }
+  }
+  function loadData(obj, name, handle) {
+    if (!obj || typeof obj !== 'object' || (!Array.isArray(obj.entries) && !obj.settings)) throw new Error('El archivo no es un registro de Jornada.');
+    S = normalize(obj);
+    fileHandle = handle || null; fileName = name; dirty = false;
+    if (handle) kvSet('file', handle); else kvSet('file', null);
+    persist({ clean: true });
+    route();
+    toast('Abierto: ' + name + ' · ' + S.entries.length + ' registros');
+  }
+  async function fileOpen() {
+    if (dirty && !confirm('Hay cambios sin guardar en archivo. ¿Abrir otro archivo de todos modos? (Los datos actuales se sustituirán)')) return;
+    if (hasFS) {
+      try {
+        const [h] = await window.showOpenFilePicker({ types: FILE_TYPES, multiple: false });
+        const f = await h.getFile();
+        loadData(JSON.parse(await f.text()), h.name, h);
+      } catch (e) { if (e.name !== 'AbortError') toast('No se pudo abrir: ' + e.message); }
+    } else {
+      pickFile('.json,application/json', async (f) => {
+        try { loadData(JSON.parse(await f.text()), f.name, null); } catch (e) { toast('No se pudo abrir: ' + e.message); }
+      });
+    }
+  }
+  function pickFile(accept, cb) {
+    const i = document.createElement('input');
+    i.type = 'file'; i.accept = accept;
+    i.onchange = () => { if (i.files[0]) cb(i.files[0]); };
+    i.click();
+  }
+
+  /* Combinar: añade los datos de otro archivo (p. ej. del móvil) sin borrar nada ni duplicar */
+  function mergeData(obj, name) {
+    if (!obj || typeof obj !== 'object' || (!Array.isArray(obj.entries) && !Array.isArray(obj.absences))) throw new Error('El archivo no es un registro de Jornada.');
+    const k = (e) => [e.date, round2(e.start), round2(e.end), (e.project || '').trim().toLowerCase(), (e.task || '').trim().toLowerCase()].join('|');
+    const have = new Set(S.entries.map(k)), haveId = new Set(S.entries.map((e) => e.id));
+    let addE = 0, overl = new Set();
+    for (const e of obj.entries || []) {
+      if (!e || !e.date || !(e.end > e.start) || have.has(k(e))) continue;
+      if (S.entries.some((x) => x.date === e.date && e.start < x.end - 0.001 && e.end > x.start + 0.001)) overl.add(e.date);
+      const n = Object.assign({}, e); if (!n.id || haveId.has(n.id)) n.id = uid();
+      S.entries.push(n); have.add(k(e)); haveId.add(n.id); addE++;
+    }
+    const ka = (a) => a.date + '|' + a.type;
+    const haveA = new Set(S.absences.map(ka));
+    let addA = 0;
+    for (const a of obj.absences || []) {
+      if (!a || !a.date || haveA.has(ka(a))) continue;
+      S.absences.push(Object.assign({}, a, { id: uid() })); haveA.add(ka(a)); addA++;
+    }
+    let addP = 0;
+    for (const [n, meta] of Object.entries(obj.projects || {})) { if (!S.projects[n]) { S.projects[n] = meta; addP++; } }
+    if (!S.running && obj.running) S.running = obj.running;
+    const tasks = new Set(S.settings.tasks); for (const t of ((obj.settings || {}).tasks || [])) tasks.add(t); S.settings.tasks = [...tasks];
+    persist(); route();
+    const ov = [...overl].sort();
+    openDialog(`<h2>Combinado ${esc(name)}</h2>
+      <p>Se han añadido <strong>${addE}</strong> registros de horas y <strong>${addA}</strong> ausencias${addP ? ' y ' + addP + ' proyectos' : ''}. Los que ya tenías no se han tocado y los repetidos se han saltado. Tus ajustes se mantienen.</p>
+      ${ov.length ? `<p class="small"><strong class="neg">Revisa:</strong> ${ov.length === 1 ? 'el día' : 'los días'} ${ov.map((d) => `<a href="#/hoy?d=${d}" data-close>${shortDate(d)} ${d.slice(0, 4)}</a>`).join(', ')} ${ov.length === 1 ? 'tiene' : 'tienen'} horas que se solapan (quizá la misma tarea con horas distintas en cada dispositivo).</p>` : ''}
+      <p class="small muted">Pulsa Guardar para dejar el resultado en tu archivo.</p>
+      <div class="row end" style="margin-top:12px"><button class="btn primary" data-close>Entendido</button></div>`);
+  }
+  async function fileMerge() {
+    const run = async (f, name) => { try { mergeData(JSON.parse(await f.text()), name); } catch (e) { toast('No se pudo combinar: ' + e.message); } };
+    if (hasFS) {
+      try { const [h] = await window.showOpenFilePicker({ types: FILE_TYPES, multiple: false }); await run(await h.getFile(), h.name); }
+      catch (e) { if (e.name !== 'AbortError') toast('No se pudo combinar: ' + e.message); }
+    } else pickFile('.json,application/json', (f) => run(f, f.name));
+  }
+  function fileNew() {
+    openDialog(`
+      <h2>Nuevo registro</h2>
+      <p class="muted">Empieza un registro vacío. ${dirty ? '<strong class="neg">Hay cambios sin guardar en archivo:</strong> guárdalos antes si los quieres conservar.' : 'El registro actual seguirá en su archivo si lo guardaste.'}</p>
+      <label class="switch"><input type="checkbox" id="nk" checked> Conservar ajustes (jornada, vacaciones, horario, tipos)</label>
+      <label class="switch"><input type="checkbox" id="np"> Conservar la lista de proyectos</label>
+      <div class="row end" style="margin-top:16px"><button class="btn ghost" data-close>Cancelar</button>${dirty ? '<button class="btn" id="nsave">Guardar primero</button>' : ''}<button class="btn primary" id="nok">Crear nuevo</button></div>`,
+    (dlg) => {
+      const ns = $('#nsave', dlg);
+      if (ns) ns.onclick = async () => { await fileSave(); if (!dirty) ns.remove(); };
+      $('#nok', dlg).onclick = () => {
+        const keepS = $('#nk', dlg).checked, keepP = $('#np', dlg).checked;
+        const n = defaults();
+        if (keepS) n.settings = S.settings;
+        if (keepP) { n.projects = Object.assign({}, S.projects); for (const p of projectNames()) n.projects[p.name] = n.projects[p.name] || {}; }
+        S = n; fileHandle = null; fileName = null; kvSet('file', null);
+        persist({ clean: true }); dirty = false; updateFileBadge();
+        closeDialog(); go('#/hoy'); toast('Registro nuevo creado');
+      };
+    });
+  }
+  let autosaveTimer = null;
+  function maybeAutosave() {
+    if (!fileHandle || !S.settings.autosave) return;
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(async () => {
+      try {
+        if (fileHandle.queryPermission && (await fileHandle.queryPermission({ mode: 'readwrite' })) !== 'granted') return; // necesita un clic en Guardar
+        await writeTo(fileHandle); dirty = false; updateFileBadge();
+      } catch (e) { /* se queda como «sin guardar» */ }
+    }, 800);
+  }
+  function updateFileBadge() {
+    const t = (fileName ? esc(fileName) : 'Sin archivo') + (dirty ? ' · <span class="neg">sin guardar</span>' : fileName ? ' · guardado' : '');
+    document.querySelectorAll('[data-filebadge]').forEach((el) => { el.innerHTML = t; });
+  }
+
+  // ───────────────────────── Importar Excel ─────────────────────────
+  const ABS_RE = /^(vacaciones|festivo|enfermo|m[eé]dico|asuntos propios|baja)\b/i;
+  function absFromLabel(label) {
+    const m = ABS_RE.exec(label.trim());
+    if (!m) return null;
+    const k = m[1].toLowerCase();
+    const type = k === 'vacaciones' ? 'Vacaciones' : k === 'festivo' ? 'Festivo' : k.startsWith('enfermo') || k === 'baja' ? 'Enfermo' : k.startsWith('m') ? 'Médico' : 'Asuntos propios';
+    const paren = /\(([^)]*)\)/.exec(label);
+    const yr = /vacaciones\s+(\d{4})/i.exec(label);
+    let note = paren ? paren[1].trim() : label.replace(ABS_RE, '').trim();
+    if (yr) note = '';
+    return { type, note, vacYear: yr ? +yr[1] : null };
+  }
+  const serialToISO = (n) => { const d = new Date(Math.round((n - 25569) * 864e5)); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); };
+  const timeVal = (v) => { if (v == null || v === '') return null; if (typeof v === 'string') { if (v.includes(':')) return toH(v); v = Number(v.replace(',', '.')); } if (isNaN(v)) return null; return v > 0 && v < 1 ? round2(v * 24) : v; };
+
+  async function parseExcel(buf) {
+    const sheets = await window.XLSXLite.readWorkbook(buf);
+    const entries = [], absences = [], skipped = [];
+    let excelBolsa = 0, excelBolsaRows = 0;
+    for (const sh of sheets) {
+      const rows = sh.rows;
+      let hi = rows.findIndex((r) => r && r.some((c) => typeof c === 'string' && /^fecha$/i.test(c.trim())));
+      if (hi < 0) continue;
+      const head = rows[hi].map((c) => String(c || '').trim().toLowerCase());
+      const col = (re, def) => { const i = head.findIndex((h) => re.test(h)); return i >= 0 ? i : def; };
+      const cF = col(/^fecha/, 0), cI = col(/inicio/, 2), cE = col(/fin/, 3), cH = col(/^horas/, 4), cP = col(/proyecto/, 5), cT = col(/tarea/, 6), cN = col(/nota/, 7), cB = col(/bolsa/, -1);
+      const sheetRows = [];
+      for (let i = hi + 1; i < rows.length; i++) {
+        const r = rows[i]; if (!r) continue;
+        let f = r[cF];
+        if (f == null || f === '') continue;
+        let date = null;
+        if (typeof f === 'number') date = serialToISO(f);
+        else { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(f) || /^(\d{4})-(\d{2})-(\d{2})/.exec(f); if (m) date = m[1].length === 4 ? m[1] + '-' + m[2] + '-' + m[3] : m[3] + '-' + pad(m[2]) + '-' + pad(m[1]); }
+        if (!date) continue;
+        const proj = r[cP] != null ? String(r[cP]).trim() : '';
+        const task = r[cT] != null ? String(r[cT]).trim() : '';
+        const notes = r[cN] != null ? String(r[cN]).trim() : '';
+        const s = timeVal(r[cI]), e = timeVal(r[cE]);
+        const hrs = typeof r[cH] === 'number' ? r[cH] : null;
+        if (cB >= 0 && typeof r[cB] === 'number') { excelBolsa += r[cB]; excelBolsaRows++; }
+        if (!proj && s == null && e == null) continue;
+        sheetRows.push({ date, proj, task, notes, s, e, hrs, sheet: sh.name, row: i + 1 });
+      }
+      // días con trabajo
+      const workDays = new Set(sheetRows.filter((x) => !absFromLabel(x.proj) && x.s != null && x.e != null).map((x) => x.date));
+      for (const x of sheetRows) {
+        const ab = x.proj ? absFromLabel(x.proj) : null;
+        if (ab) {
+          if (!isWeekday(x.date) && x.s == null) continue; // ausencias en fin de semana no cuentan
+          const partial = workDays.has(x.date);
+          absences.push({ id: uid(), date: x.date, type: ab.type, note: ab.note, vacYear: ab.type === 'Vacaciones' ? (ab.vacYear || +x.date.slice(0, 4)) : null, hours: partial ? 0 : null });
+          if (x.s != null && x.e != null && x.e > x.s) entries.push({ id: uid(), date: x.date, start: x.s, end: x.e, project: 'Varios', task: x.task, notes: [x.proj, x.notes].filter(Boolean).join(' · ') });
+          continue;
+        }
+        if (x.s == null || x.e == null || !(x.e > x.s)) { skipped.push(x); continue; }
+        entries.push({ id: uid(), date: x.date, start: x.s, end: x.e, project: x.proj || 'Sin proyecto', task: x.task, notes: x.notes });
+      }
+    }
+    return { entries, absences, skipped, excelBolsa, excelBolsaRows };
+  }
+
+  function importExcelFlow() {
+    pickFile('.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', async (f) => {
+      let res;
+      try { toast('Leyendo ' + f.name + '…'); res = await parseExcel(await f.arrayBuffer()); }
+      catch (e) { toast('No se pudo leer el Excel: ' + e.message); return; }
+      const dates = new Set([...res.entries.map((e) => e.date), ...res.absences.map((a) => a.date)]);
+      const sorted = [...dates].sort();
+      const overlap = [...dates].filter((d) => index().byDate.has(d)).length;
+      const hours = res.entries.reduce((a, e) => a + entryHours(e), 0);
+      const byD = new Map();
+      for (const e of res.entries) { const l = byD.get(e.date) || []; l.push(e); byD.set(e.date, l); }
+      const overlaps = [...byD.entries()].filter(([, l]) => l.some((a, i) => l.some((b, j) => j > i && a.start < b.end - 0.001 && b.start < a.end - 0.001))).map(([d]) => d).sort();
+      openDialog(`
+        <h2>Importar ${esc(f.name)}</h2>
+        <div class="fields" style="margin-bottom:12px">
+          <div><div class="lbl">Registros de horas</div><div class="serif" style="font-size:24px;font-weight:600">${res.entries.length.toLocaleString('es-ES')}</div></div>
+          <div><div class="lbl">Horas</div><div class="serif" style="font-size:24px;font-weight:600">${fh(hours, 1)}</div></div>
+          <div><div class="lbl">Ausencias</div><div class="serif" style="font-size:24px;font-weight:600">${res.absences.length}</div></div>
+          <div><div class="lbl">Días</div><div class="serif" style="font-size:24px;font-weight:600">${dates.size}</div></div>
+        </div>
+        <p class="muted small">Del ${sorted.length ? shortDate(sorted[0]) + ' ' + sorted[0].slice(0, 4) : '—'} al ${sorted.length ? shortDate(sorted[sorted.length - 1]) + ' ' + sorted[sorted.length - 1].slice(0, 4) : '—'}.
+        ${overlap ? `<strong>${overlap} de esos días ya tienen datos aquí:</strong> se sustituirán por los del Excel.` : 'Ninguno de esos días tiene datos todavía.'}
+        ${overlaps.length ? ` <strong class="neg">Aviso:</strong> ${overlaps.length === 1 ? 'el día' : 'los días'} ${overlaps.map((d) => shortDate(d) + ' ' + d.slice(0, 4)).join(', ')} ${overlaps.length === 1 ? 'tiene' : 'tienen'} horas solapadas en el Excel (¿fecha repetida?). Se importan igual; revísalos luego en Hoy.` : ''}
+        ${res.skipped.length ? ` Se omiten ${res.skipped.length} filas sin hora de inicio o fin.` : ''}</p>
+        <p class="muted small">Las filas «Vacaciones AAAA», «Festivo (…)», «Enfermo», «Médico» y «Asuntos propios» pasan a Ausencias. La bolsa se recalcula con las reglas de Ajustes.</p>
+        <div class="row end" style="margin-top:16px"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="iok">Importar</button></div>`,
+      (dlg) => {
+        $('#iok', dlg).onclick = () => {
+          S.entries = S.entries.filter((e) => !dates.has(e.date)).concat(res.entries);
+          S.absences = S.absences.filter((a) => !dates.has(a.date)).concat(res.absences);
+          persist(); closeDialog(); route();
+          toast('Importados ' + res.entries.length + ' registros y ' + res.absences.length + ' ausencias');
+        };
+      });
+    });
+  }
+
+  function exportCSV(from, to, name) {
+    const rows = [['Fecha', 'Día', 'Hora inicio', 'Hora fin', 'Horas', 'Proyecto', 'Tipo de tarea', 'Notas', 'Bolsa']];
+    const n = (x) => (x == null ? '' : String(round2(x)).replace('.', ','));
+    for (let d = from; d <= to; d = addDays(d, 1)) {
+      const x = day(d);
+      if (!x.has) continue;
+      const lines = [];
+      for (const a of x.abs) lines.push([d, DIAS[dow(d)], '', '', a.hours ? n(a.hours) : '', a.type === 'Vacaciones' ? 'Vacaciones ' + (a.vacYear || d.slice(0, 4)) : a.type + (a.note ? ' (' + a.note + ')' : ''), '', '', '']);
+      for (const e of x.entries) lines.push([d, DIAS[dow(d)], n(e.start), n(e.end), n(entryHours(e)), e.project, e.task || '', e.notes || '', '']);
+      lines[lines.length - 1][8] = n(x.bolsa);
+      rows.push(...lines);
+    }
+    const csv = '﻿' + rows.map((r) => r.map((c) => { const s = String(c); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(';')).join('\r\n');
+    download(name, csv, 'text/csv;charset=utf-8');
+  }
+
+  // ───────────────────────── UI genérica ─────────────────────────
+  const ICON = {
+    hoy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+    semana: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
+    proyectos: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>',
+    ausencias: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 19c3-6 13-6 16 0M12 4v9M8 8c1-3 7-3 8 0"/></svg>',
+    analisis: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg>',
+    ajustes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
+    edit: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+    del: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/></svg>',
+    copy: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
+    prev: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
+    next: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
+    logo: '<svg viewBox="0 0 28 28" width="28" height="28" aria-hidden="true"><circle cx="14" cy="14" r="12" fill="none" stroke="#2B2722" stroke-width="1.6" stroke-dasharray="62 14" transform="rotate(-50 14 14)"/><circle cx="14" cy="14" r="2.4" fill="#9A5634"/></svg>'
+  };
+  const NAV = [['hoy', 'Hoy'], ['semana', 'Semana'], ['proyectos', 'Proyectos'], ['ausencias', 'Ausencias'], ['analisis', 'Análisis e informes'], ['ajustes', 'Ajustes']];
+
+  let toastT = null;
+  function toast(msg) {
+    let t = $('.toast');
+    if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3200);
+  }
+  function openDialog(html, init) {
+    let d = $('#dlg');
+    d.innerHTML = '<form method="dialog" onsubmit="return false">' + html + '</form>';
+    d.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => closeDialog(); });
+    if (init) init(d);
+    if (!d.open) d.showModal();
+    const first = d.querySelector('input,select,textarea'); if (first) first.focus();
+  }
+  function closeDialog() { const d = $('#dlg'); if (d.open) d.close(); }
+  function go(h) { if (location.hash === h) route(); else location.hash = h; }
+
+  function qs() {
+    const h = location.hash || '#/hoy';
+    const [path, q] = h.slice(2).split('?');
+    const p = new URLSearchParams(q || '');
+    return { path: path || 'hoy', p };
+  }
+
+  // ───────────────────────── Marco ─────────────────────────
+  function frame(active, content) {
+    const y = new Date().getFullYear();
+    const st = yearStats(y);
+    const vu = vacUsed(y), vt = vacTotal(y);
+    const nav = NAV.map(([k, l]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}"${active === k ? ' aria-current="page"' : ''}>${ICON[k]}<span>${l}</span></a>`).join('');
+    const bnav = NAV.filter(([k]) => k !== 'ajustes').map(([k, l]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}">${ICON[k]}<span>${k === 'analisis' ? 'Análisis' : l}</span></a>`).join('') + `<a href="#/ajustes" class="${active === 'ajustes' ? 'on' : ''}">${ICON.ajustes}<span>Ajustes</span></a>`;
+    return `
+    <div class="shell">
+      <aside class="side">
+        <div class="brand">${ICON.logo}<span>Jornada</span></div>
+        <nav class="nav" aria-label="Secciones">${nav}</nav>
+        <div class="stat"><span class="upper">Bolsa de horas ${y}</span><span class="big num ${signCls(st.bolsa)}">${sg(st.bolsa, 1)}</span><span class="small muted">Jornada: ${fnum(curJornada(), 2)} h/día · <a href="#/ajustes">Ajustes</a></span></div>
+        <div class="stat"><span class="upper">Vacaciones ${y}</span><span class="big num">${fnum(vu.n, 1)} <span style="font-family:var(--sans);font-size:15px;font-weight:400;color:var(--stone)">de ${vt} días</span></span><a class="small" href="#/ausencias">Ver ausencias</a></div>
+        <div class="stat"><span class="upper">Archivo</span><span class="small" data-filebadge></span>
+          <div class="row" style="gap:6px"><button class="btn sm" data-act="file-new">Nuevo</button><button class="btn sm" data-act="file-open">Abrir</button><button class="btn sm primary" data-act="file-save">Guardar</button><button class="btn sm ghost" data-act="file-merge" title="Une los datos de otro archivo con los actuales">Combinar…</button></div>
+        </div>
+      </aside>
+      <main class="main" id="main">${content}</main>
+      <nav class="bottomnav" aria-label="Secciones">${bnav}</nav>
+    </div>`;
+  }
+
+  // ───────────────────────── Vista: Hoy ─────────────────────────
+  let form = null; // estado del formulario de imputación
+  function suggestTimes(date) {
+    const h = S.settings.horario;
+    const x = day(date);
+    const last = x.entries.length ? x.entries[x.entries.length - 1].end : null;
+    let start = last != null ? last : toH(h.m1);
+    if (last != null && Math.abs(last - toH(h.m2)) < 0.01) start = toH(h.t1);
+    let end;
+    if (start < toH(h.m2) - 0.01) end = toH(h.m2);
+    else if (start < toH(h.t2) - 0.01) end = toH(h.t2);
+    else end = Math.min(start + 1, 23.99);
+    if (date === todayISO()) { const now = new Date(); const nh = now.getHours() + now.getMinutes() / 60; if (start < nh && end > nh + 0.25 && last != null) end = roundH(nh); }
+    start = roundH(start); end = roundH(end); if (end <= start) end = start + 0.25;
+    return { start: hm2(start), end: hm2(end) };
+  }
+  const roundH = (x) => { const r = (S.settings.round || 15) / 60; return Math.round(x / r) * r; };
+  function resetForm(date, keep) {
+    const t = suggestTimes(date);
+    const rc = recentCombos(1)[0] || { project: '', task: '' };
+    form = Object.assign({ date, project: rc.project, task: rc.task, notes: '' }, keep || {}, t, { notes: '' });
+  }
+
+  function viewHoy(p) {
+    const date = p.get('d') || todayISO();
+    if (!form || form.date !== date) resetForm(date, form ? { project: form.project, task: form.task } : null);
+    const x = day(date);
+    const mon = monday(date);
+    const week = Array.from({ length: 7 }, (_, i) => addDays(mon, i)).filter((d, i) => i < 5 || day(d).has || d === date).map((d) => {
+      const y = day(d);
+      let sub = '—', abs = false;
+      if (y.abs.length && !y.worked) { sub = y.abs[0].type === 'Vacaciones' ? 'Vacac.' : y.abs[0].type.slice(0, 7); abs = true; }
+      else if (y.worked) sub = fnum(y.worked, 2);
+      return `<button class="wd ${d === date ? 'on' : ''} ${d === todayISO() ? 'today' : ''}" data-go="#/hoy?d=${d}" aria-label="${DIAS[dow(d)]} ${parse(d).getDate()}, ${sub}"><span class="d">${DIA1[dow(d)]}</span><span class="n">${parse(d).getDate()}</span><span class="s ${abs ? 'abs' : ''}">${sub}</span></button>`;
+    }).join('');
+
+    const prog = x.expected ? Math.min(100, (x.worked / x.expected) * 100) : (x.worked ? 100 : 0);
+    const r = S.running;
+    let runH = 0;
+    if (r) runH = (Date.now() - new Date(r.startTs).getTime()) / 36e5;
+    const timerCard = r ? `
+      <div class="card dark timer" aria-live="polite">
+        <div class="row between"><span class="small muted">En curso desde ${hm(r.start)}${r.date !== todayISO() ? ' del ' + shortDate(r.date) : ''}</span><span class="pulse" aria-hidden="true"></span></div>
+        <div style="font-weight:600;display:flex;gap:8px;align-items:center"><span class="dot" style="background:${colorOf(r.project)}"></span>${esc(r.project)}</div>
+        <div class="small muted">${esc(r.task || '')}${r.notes ? ' · ' + esc(r.notes) : ''}</div>
+        <div class="clock num" id="clock">${dur(runH)}</div>
+        <div class="row"><button class="btn moss" data-act="stop">Detener y guardar</button><button class="btn sm ghost" style="color:#D9D0C2" data-act="cancel-run">Descartar</button></div>
+      </div>` : `
+      <div class="card timer">
+        <span class="small muted">Cronómetro</span>
+        <div class="muted">Nada en marcha. Elige proyecto y pulsa <strong>Iniciar ahora</strong>, o toca una tarea reciente.</div>
+      </div>`;
+
+    const combos = recentCombos(6);
+    const quick = combos.map((c, i) => `<button class="chip" data-act="quick" data-i="${i}" title="${esc(c.project + ' · ' + c.task)}"><span class="dot" style="background:${colorOf(c.project)}"></span>${esc(shortProj(c.project))}${c.task ? ' · ' + esc(shortTask(c.task)) : ''}</button>`).join('');
+    const projs = activeProjects();
+    const fs = toH(form.start), fe = toH(form.end);
+    const fdur = fe > fs ? fh(fe - fs) : '';
+
+    const T0 = 7, T1 = 21, span = T1 - T0;
+    const bars = x.entries.map((e) => `<i title="${esc(hm(e.start) + '–' + hm(e.end) + ' ' + e.project)}" style="left:${((Math.max(e.start, T0) - T0) / span) * 100}%;width:${((Math.min(e.end, T1) - Math.max(e.start, T0)) / span) * 100}%;background:${colorOf(e.project)}"></i>`).join('')
+      + (r && r.date === date ? `<i style="left:${((Math.max(r.start, T0) - T0) / span) * 100}%;width:${(Math.max(0.1, Math.min(runH, T1 - r.start)) / span) * 100}%;background:${colorOf(r.project)};opacity:.5"></i>` : '');
+    const ticks = [8, 10, 12, 14, 16, 18, 20].map((h) => `<span>${h}:00</span>`).join('');
+    const absRows = x.abs.map((a) => `
+      <div class="entry abs"><span class="t">${a.hours == null ? 'Día completo' : fh(a.hours)}</span>
+        <div style="min-width:0"><div class="p"><span>${esc(a.type)}${a.type === 'Vacaciones' ? ' ' + (a.vacYear || date.slice(0, 4)) : ''}</span></div><div class="sub">${esc(a.note || (absType(a.type).subtract ? 'Resta de la bolsa' : 'No resta de la bolsa'))}</div></div>
+        <span></span>
+        <div class="acts"><button class="btn ghost icon" data-act="del-abs" data-id="${a.id}" aria-label="Quitar ausencia">${ICON.del}</button></div></div>`).join('');
+    const rows = x.entries.map((e) => `
+      <div class="entry"><span class="t num">${hm(e.start)} – ${hm(e.end)}</span>
+        <div style="min-width:0"><div class="p"><span class="dot" style="background:${colorOf(e.project)}"></span><span>${esc(e.project)}</span></div><div class="sub">${esc(e.task || '')}${e.notes ? ' · ' + esc(e.notes) : ''}</div></div>
+        <span class="h num">${fh(entryHours(e))}</span>
+        <div class="acts"><button class="btn ghost icon" data-act="dup" data-id="${e.id}" aria-label="Repetir esta tarea" title="Repetir">${ICON.copy}</button><button class="btn ghost icon" data-act="edit" data-id="${e.id}" aria-label="Editar">${ICON.edit}</button><button class="btn ghost icon" data-act="del" data-id="${e.id}" aria-label="Borrar">${ICON.del}</button></div></div>`).join('');
+    const d0 = parse(date);
+
+    return `
+      <div class="head">
+        <div><p class="eyebrow">Semana ${isoWeek(date)} · ${MESES[d0.getMonth()]} ${d0.getFullYear()}</p><h1>${longDate(date)}</h1></div>
+        <div class="row" style="gap:6px">
+          <button class="btn icon ghost" data-go="#/hoy?d=${addDays(date, -7)}" aria-label="Semana anterior">${ICON.prev}</button>
+          <div class="week">${week}</div>
+          <button class="btn icon ghost" data-go="#/hoy?d=${addDays(date, 7)}" aria-label="Semana siguiente">${ICON.next}</button>
+          <label class="hide-m" style="display:flex"><span class="sr" hidden>Ir a fecha</span><input class="input" type="date" value="${date}" data-act="pick-date" aria-label="Ir a fecha" style="width:150px"></label>
+          ${date !== todayISO() ? '<button class="btn sm" data-go="#/hoy">Hoy</button>' : ''}
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="card"><span class="small muted">Registrado ${date === todayISO() ? 'hoy' : 'este día'}</span><span class="val num">${fh(x.worked)} <small>de ${fh(x.expected)}</small></span><div class="bar"><i style="width:${prog}%"></i></div></div>
+        <div class="card"><span class="small muted">Bolsa del día</span><span class="val num ${signCls(x.bolsa)}">${x.has ? sg(x.bolsa) : '—'}</span><span class="small muted">${x.fullAbs ? 'Ausencia: no resta' : !isWeekday(date) ? 'Fin de semana: todo suma' : 'Trabajado − jornada de ' + fh(jornadaFor(date))}</span></div>
+        ${timerCard}
+      </div>
+
+      <div class="card pad">
+        <div class="row between"><h2>Imputar horas</h2><span class="small muted hide-m">La hora de inicio continúa donde terminó el último registro</span></div>
+        ${quick ? `<div><div class="lbl" style="margin-bottom:8px">Recientes · un toque para empezar ahora</div><div class="chips scrollx">${quick}</div></div>` : ''}
+        <div class="fields">
+          <div class="field wide"><label for="f-p">Proyecto</label><input class="input" id="f-p" list="dl-p" value="${esc(form.project)}" placeholder="26-001 Nombre del proyecto" data-f="project" autocomplete="off"></div>
+          <div class="field wide"><label for="f-t">Tipo de tarea</label><input class="input" id="f-t" list="dl-t" value="${esc(form.task)}" data-f="task" autocomplete="off"></div>
+          <div class="field"><label for="f-s">Desde</label><input class="input num" id="f-s" type="time" step="900" value="${form.start}" data-f="start"></div>
+          <div class="field"><label for="f-e">Hasta</label><input class="input num" id="f-e" type="time" step="900" value="${form.end}" data-f="end"></div>
+        </div>
+        <div class="field"><label for="f-n">Notas (opcional)</label><input class="input" id="f-n" value="${esc(form.notes)}" data-f="notes" placeholder="Qué has hecho"></div>
+        <div class="row">
+          <button class="btn primary" data-act="add" id="addbtn">Añadir <span id="fdur">${fdur}</span></button>
+          ${date === todayISO() ? `<button class="btn" data-act="start"${r ? ' disabled title="Ya hay un cronómetro en marcha"' : ''}>Iniciar ahora</button>` : ''}
+          <span style="flex:1"></span>
+          <button class="btn ghost" data-act="absence">Marcar ausencia</button>
+        </div>
+        <datalist id="dl-p">${projs.map((q) => `<option value="${esc(q.name)}">`).join('')}</datalist>
+        <datalist id="dl-t">${taskNames().map((t) => `<option value="${esc(t)}">`).join('')}</datalist>
+      </div>
+
+      <div class="card pad">
+        <div class="row between"><h2>El día</h2><span class="small muted">${x.entries.length} registro${x.entries.length === 1 ? '' : 's'}</span></div>
+        <div><div class="timeline" aria-hidden="true">${bars}</div><div class="ticks" aria-hidden="true">${ticks}</div></div>
+        <div class="list">${absRows}${rows || (absRows ? '' : '<div class="empty">Aún no hay horas este día.</div>')}</div>
+        ${x.entries.length ? '' : (() => { const prev = lastDayWithEntries(date); return prev ? `<div><button class="btn sm" data-act="copy-day" data-from="${prev}">Copiar las tareas del ${DIAS[dow(prev)]} ${shortDate(prev)}</button></div>` : ''; })()}
+      </div>`;
+  }
+  function lastDayWithEntries(date) {
+    let best = null;
+    for (const [d, o] of index().byDate) if (d < date && o.entries.length && (!best || d > best)) best = d;
+    return best;
+  }
+
+  function entryDialog(e, opts) {
+    const isNew = !e;
+    e = e || {};
+    const projs = activeProjects();
+    openDialog(`
+      <h2>${isNew ? 'Nueva entrada' : 'Editar entrada'}</h2>
+      <div class="fields">
+        <div class="field"><label for="e-d">Fecha</label><input class="input" type="date" id="e-d" value="${e.date || todayISO()}"></div>
+        <div class="field"><label for="e-s">Desde</label><input class="input num" type="time" step="900" id="e-s" value="${e.start != null ? hm2(e.start) : ''}"></div>
+        <div class="field"><label for="e-e">Hasta</label><input class="input num" type="time" step="900" id="e-e" value="${e.end != null ? hm2(e.end) : ''}"></div>
+      </div>
+      <div class="field" style="margin-top:12px"><label for="e-p">Proyecto</label><input class="input" id="e-p" list="dl-p2" value="${esc(e.project || '')}"></div>
+      <div class="field" style="margin-top:12px"><label for="e-t">Tipo de tarea</label><input class="input" id="e-t" list="dl-t2" value="${esc(e.task || '')}"></div>
+      <div class="field" style="margin-top:12px"><label for="e-n">Notas</label><textarea class="input" id="e-n">${esc(e.notes || '')}</textarea></div>
+      <datalist id="dl-p2">${projs.map((q) => `<option value="${esc(q.name)}">`).join('')}</datalist>
+      <datalist id="dl-t2">${taskNames().map((t) => `<option value="${esc(t)}">`).join('')}</datalist>
+      <p class="small neg" id="e-err" hidden></p>
+      <div class="row end" style="margin-top:16px"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="e-ok">Guardar</button></div>`,
+    (dlg) => {
+      $('#e-ok', dlg).onclick = () => {
+        const s = roundH(toH($('#e-s', dlg).value)), en = roundH(toH($('#e-e', dlg).value)), proj = $('#e-p', dlg).value.trim();
+        const err = $('#e-err', dlg);
+        if (!(en > s)) { err.textContent = 'La hora de fin debe ser posterior a la de inicio.'; err.hidden = false; return; }
+        if (!proj) { err.textContent = 'Indica un proyecto.'; err.hidden = false; return; }
+        const rec = { date: $('#e-d', dlg).value, start: round2(s), end: round2(en), project: proj, task: $('#e-t', dlg).value.trim(), notes: $('#e-n', dlg).value.trim() };
+        if (isNew) S.entries.push(Object.assign({ id: uid() }, rec)); else Object.assign(e, rec);
+        persist(); closeDialog(); route();
+        if (opts && opts.after) opts.after();
+      };
+    });
+  }
+
+  function absenceDialog(date) {
+    const types = S.settings.absTypes;
+    const y = +date.slice(0, 4);
+    openDialog(`
+      <h2>Marcar ausencia</h2>
+      <div class="fields">
+        <div class="field"><label for="a-t">Tipo</label><select class="input" id="a-t">${types.map((t) => `<option>${esc(t.name)}</option>`).join('')}</select></div>
+        <div class="field"><label for="a-f">Desde</label><input class="input" type="date" id="a-f" value="${date}"></div>
+        <div class="field"><label for="a-u">Hasta</label><input class="input" type="date" id="a-u" value="${date}"></div>
+      </div>
+      <div class="fields" style="margin-top:12px">
+        <div class="field"><label for="a-k">Duración</label><select class="input" id="a-k"><option value="full">Día completo</option><option value="part">Parte del día</option></select></div>
+        <div class="field" id="a-hw" hidden><label for="a-h">Horas justificadas</label><input class="input num" type="number" min="0" max="12" step="0.25" id="a-h" value="2"></div>
+        <div class="field" id="a-vw"><label for="a-v">Vacaciones del año</label><select class="input" id="a-v">${[y - 1, y, y + 1].map((v) => `<option ${v === y ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      </div>
+      <div class="field" style="margin-top:12px"><label for="a-n">Nota (p. ej. nombre del festivo)</label><input class="input" id="a-n"></div>
+      <p class="small muted">Solo se marcan días laborables (lunes a viernes). Las ausencias no restan de la bolsa salvo los tipos marcados así en Ajustes.</p>
+      <div class="row end" style="margin-top:16px"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="a-ok">Guardar</button></div>`,
+    (dlg) => {
+      const sync = () => { $('#a-vw', dlg).hidden = $('#a-t', dlg).value !== 'Vacaciones'; $('#a-hw', dlg).hidden = $('#a-k', dlg).value !== 'part'; };
+      $('#a-t', dlg).onchange = sync; $('#a-k', dlg).onchange = sync; sync();
+      $('#a-ok', dlg).onclick = () => {
+        const type = $('#a-t', dlg).value, from = $('#a-f', dlg).value, to = $('#a-u', dlg).value || from;
+        const part = $('#a-k', dlg).value === 'part';
+        const hours = part ? Math.max(0, parseFloat($('#a-h', dlg).value) || 0) : null;
+        let n = 0;
+        for (let d = from; d <= to; d = addDays(d, 1)) {
+          if (!isWeekday(d) && from !== to) continue;
+          S.absences = S.absences.filter((a) => !(a.date === d && a.type === type));
+          S.absences.push({ id: uid(), date: d, type, note: $('#a-n', dlg).value.trim(), vacYear: type === 'Vacaciones' ? +$('#a-v', dlg).value : null, hours });
+          n++;
+          if (n > 400) break;
+        }
+        persist(); closeDialog(); route(); toast(n + ' día' + (n === 1 ? '' : 's') + ' de ' + type.toLowerCase());
+      };
+    });
+  }
+
+  function startTimer(project, task, notes) {
+    if (!project) { toast('Elige un proyecto'); return; }
+    const now = new Date();
+    S.running = { project, task: task || '', notes: notes || '', startTs: now.toISOString(), date: iso(now), start: roundH(now.getHours() + now.getMinutes() / 60) };
+    persist(); route();
+  }
+  function stopTimer() {
+    const r = S.running; if (!r) return;
+    const now = new Date();
+    let end = iso(now) === r.date ? roundH(now.getHours() + now.getMinutes() / 60) : 23.99;
+    if (end <= r.start) end = r.start + (S.settings.round || 15) / 60;
+    S.entries.push({ id: uid(), date: r.date, start: round2(r.start), end: round2(end), project: r.project, task: r.task, notes: r.notes });
+    S.running = null;
+    form = null;
+    persist(); route(); toast('Guardado: ' + hm(r.start) + '–' + hm(end) + ' · ' + r.project);
+  }
+
+  // ───────────────────────── Vista: Semana ─────────────────────────
+  function viewSemana(p) {
+    const ref = p.get('d') || todayISO();
+    const mon = monday(ref), sun = addDays(mon, 6);
+    const days = Array.from({ length: 7 }, (_, i) => day(addDays(mon, i))).filter((x, i) => i < 5 || x.has);
+    let worked = 0, expected = 0, bolsa = 0;
+    const byProj = new Map();
+    for (const x of days) {
+      worked += x.worked; if (x.has || x.date < todayISO()) expected += x.expected; bolsa += x.bolsa;
+      for (const e of x.entries) { const q = byProj.get(e.project) || { h: 0, tasks: new Map() }; q.h += entryHours(e); q.tasks.set(e.task || '—', (q.tasks.get(e.task || '—') || 0) + entryHours(e)); byProj.set(e.project, q); }
+    }
+    const scale = 12;
+    const rows = days.map((x) => {
+      const d = parse(x.date);
+      const abs = x.abs.map((a) => a.type + (a.note ? ' · ' + a.note : a.type === 'Vacaciones' ? ' ' + (a.vacYear || '') : '')).join(', ');
+      const segs = x.entries.map((e) => `<i title="${esc(e.project + ' · ' + fh(entryHours(e)))}" style="width:${(entryHours(e) / scale) * 100}%;background:${colorOf(e.project)}"></i>`).join('');
+      const missing = !x.has && isWeekday(x.date) && x.date < todayISO();
+      return `<a class="wrow" href="#/hoy?d=${x.date}" style="color:inherit;text-decoration:none">
+        <span><strong>${DIAS3[d.getDay()]} ${d.getDate()}</strong>${x.date === todayISO() ? ' <span class="xs muted">hoy</span>' : ''}</span>
+        <span>${x.fullAbs && !x.worked ? `<span class="small neg">${esc(abs)}</span>` : `<span class="stack">${segs}</span>${abs ? `<span class="xs neg">${esc(abs)}</span>` : ''}`}${missing ? '<span class="xs neg">Sin registrar</span>' : ''}</span>
+        <span class="num" style="text-align:right">${x.worked ? fh(x.worked) : '—'} <span class="${signCls(x.bolsa)}">${x.has ? sg(x.bolsa) : ''}</span></span></a>`;
+    }).join('');
+    const projList = [...byProj.entries()].sort((a, b) => b[1].h - a[1].h);
+    const top = projList.length ? projList[0][1].h : 1;
+    const projHtml = projList.map(([n, q]) => `<div style="display:flex;flex-direction:column;gap:6px">
+        <div class="row between"><span style="display:flex;gap:8px;align-items:center;font-weight:600"><span class="dot" style="background:${colorOf(n)}"></span>${esc(n)}</span><span class="num">${fh(q.h)}</span></div>
+        <div class="hbar"><i style="width:${(q.h / top) * 100}%;background:${colorOf(n)}"></i></div>
+        <span class="xs muted">${[...q.tasks.entries()].sort((a, b) => b[1] - a[1]).map(([t, h]) => esc(t) + ' ' + fnum(h, 2)).join(' · ')}</span></div>`).join('') || '<div class="empty">Sin horas esta semana.</div>';
+    const y = +mon.slice(0, 4);
+    const vu = vacUsed(y), vt = vacTotal(y);
+    const dots = Array.from({ length: Math.max(vt, Math.ceil(vu.n)) }, (_, i) => `<i class="${i < vu.n ? 'u' : ''}"></i>`).join('');
+    const ys = yearStats(y);
+    const m0 = parse(mon), m1 = parse(sun);
+    const range = m0.getMonth() === m1.getMonth() ? `${m0.getDate()} – ${m1.getDate()} de ${MESES[m1.getMonth()]}` : `${m0.getDate()} de ${MESES[m0.getMonth()]} – ${m1.getDate()} de ${MESES[m1.getMonth()]}`;
+    return `
+      <div class="head">
+        <div><p class="eyebrow">Semana ${isoWeek(mon)} · ${y}</p><h1>${range}</h1></div>
+        <div class="row">
+          <button class="btn icon" data-go="#/semana?d=${addDays(mon, -7)}" aria-label="Semana anterior">${ICON.prev}</button>
+          <button class="btn icon" data-go="#/semana?d=${addDays(mon, 7)}" aria-label="Semana siguiente">${ICON.next}</button>
+          ${mon !== monday(todayISO()) ? '<button class="btn" data-go="#/semana">Esta semana</button>' : ''}
+          <button class="btn" data-act="csv-week" data-from="${mon}" data-to="${sun}">Exportar a Excel</button>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="card pad">
+          <div class="row between"><h2>Jornadas</h2><span class="small muted num">${fh(worked)} de ${fh(expected)} teóricas · bolsa <span class="${signCls(bolsa)}">${sg(bolsa)}</span></span></div>
+          <div>${rows}</div>
+          <span class="xs muted">La barra completa equivale a 12 h. Colores por proyecto. Pulsa un día para editarlo.</span>
+        </div>
+        <div class="card pad"><h2>Por proyecto</h2>${projHtml}</div>
+      </div>
+      <div class="grid2">
+        <div class="card pad">
+          <div class="row between"><h2>Vacaciones ${y}</h2><a class="small" href="#/ausencias?y=${y}">Ver ausencias</a></div>
+          <div class="val serif" style="font-size:24px;font-weight:600">${fnum(vu.n, 1)} días usados · ${fnum(Math.max(0, vt - vu.n), 1)} disponibles</div>
+          <div class="vdots" aria-label="${fnum(vu.n, 1)} de ${vt} días">${dots}</div>
+          <span class="small muted">${vt} días laborables al año · <a href="#/ajustes">cambiar en Ajustes</a></span>
+        </div>
+        <div class="card pad">
+          <h2>Bolsa de horas ${y}</h2>
+          <div class="val num ${signCls(ys.bolsa)}" style="font-size:36px">${sg(ys.bolsa, 1)}</div>
+          <span class="small muted">Suma de lo trabajado cada día menos la jornada de ${fh(curJornada())}. Los festivos y ausencias no restan.</span>
+          ${ys.missing.length ? `<span class="small neg">${ys.missing.length} día${ys.missing.length === 1 ? '' : 's'} laborable${ys.missing.length === 1 ? '' : 's'} sin registrar este año (no cuentan en la bolsa). <a href="#/hoy?d=${ys.missing[ys.missing.length - 1]}">Ir al último</a></span>` : ''}
+        </div>
+      </div>`;
+  }
+
+  // ───────────────────────── Vista: Proyectos ─────────────────────────
+  function viewProyectos(p) {
+    const name = p.get('n');
+    if (name) return viewProyecto(name);
+    const yr = p.get('y') || 'todos';
+    const q = (p.get('q') || '').toLowerCase();
+    const showArch = p.get('a') === '1';
+    const agg = new Map();
+    for (const e of S.entries) {
+      if (yr !== 'todos' && e.date.slice(0, 4) !== yr) continue;
+      const a = agg.get(e.project) || { name: e.project, h: 0, days: new Set(), last: '', first: '9999' };
+      a.h += entryHours(e); a.days.add(e.date); if (e.date > a.last) a.last = e.date; if (e.date < a.first) a.first = e.date;
+      agg.set(e.project, a);
+    }
+    if (yr === 'todos') for (const n of Object.keys(S.projects)) if (!agg.has(n)) agg.set(n, { name: n, h: 0, days: new Set(), last: '', first: '' });
+    let list = [...agg.values()].filter((a) => (!q || a.name.toLowerCase().includes(q)) && (showArch || !(S.projects[a.name] && S.projects[a.name].archived)));
+    list.sort((a, b) => b.h - a.h);
+    const total = list.reduce((s, a) => s + a.h, 0);
+    const years = index().years;
+    return `
+      <div class="head"><div><p class="eyebrow">${list.length} proyectos · ${fh(total, 1)}</p><h1>Proyectos</h1></div>
+        <div class="row"><button class="btn primary" data-act="new-project">Nuevo proyecto</button></div></div>
+      <div class="card pad">
+        <div class="row">
+          <input class="input" style="max-width:320px" type="search" placeholder="Buscar proyecto…" value="${esc(p.get('q') || '')}" data-act="proj-search" aria-label="Buscar proyecto">
+          <select class="input" style="width:auto" data-act="proj-year" aria-label="Año"><option value="todos">Todos los años</option>${years.slice().reverse().map((y) => `<option ${String(y) === yr ? 'selected' : ''}>${y}</option>`).join('')}</select>
+          <label class="switch small"><input type="checkbox" data-act="proj-arch" ${showArch ? 'checked' : ''}> Mostrar archivados</label>
+        </div>
+        <div class="scroll"><table class="tbl">
+          <thead><tr><th>Proyecto</th><th class="r">Horas</th><th class="r hide-m">Días</th><th class="r hide-m">Desde</th><th class="r">Último</th></tr></thead>
+          <tbody>${list.map((a) => `<tr class="click" data-go="#/proyectos?n=${encodeURIComponent(a.name)}" tabindex="0"><td><span style="display:inline-flex;gap:8px;align-items:center"><span class="dot" style="background:${colorOf(a.name)}"></span>${esc(a.name)}${S.projects[a.name] && S.projects[a.name].archived ? ' <span class="xs muted">archivado</span>' : ''}</span></td><td class="r num">${fnum(a.h, 1)}</td><td class="r num hide-m">${a.days.size}</td><td class="r hide-m">${a.first && a.first !== '9999' ? shortDate(a.first) + ' ' + a.first.slice(2, 4) : '—'}</td><td class="r">${a.last ? shortDate(a.last) + ' ' + a.last.slice(2, 4) : '—'}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Sin proyectos.</td></tr>'}</tbody>
+        </table></div>
+      </div>`;
+  }
+  function viewProyecto(name) {
+    const es = S.entries.filter((e) => e.project === name).sort((a, b) => (a.date + hm2(a.start) < b.date + hm2(b.start) ? 1 : -1));
+    const total = es.reduce((s, e) => s + entryHours(e), 0);
+    const tasks = new Map(), months = new Map();
+    for (const e of es) { tasks.set(e.task || '—', (tasks.get(e.task || '—') || 0) + entryHours(e)); const m = e.date.slice(0, 7); months.set(m, (months.get(m) || 0) + entryHours(e)); }
+    const tl = [...tasks.entries()].sort((a, b) => b[1] - a[1]);
+    const tt = tl.length ? tl[0][1] : 1;
+    const ml = [...months.entries()].sort();
+    const mmax = Math.max(1, ...ml.map((x) => x[1]));
+    const meta = S.projects[name] || {};
+    const days = new Set(es.map((e) => e.date));
+    return `
+      <div class="head"><div><p class="eyebrow"><a href="#/proyectos">← Proyectos</a></p><h1 style="display:flex;gap:12px;align-items:center"><span class="dot" style="width:14px;height:14px;background:${colorOf(name)}"></span>${esc(name)}</h1></div>
+        <div class="row"><button class="btn" data-act="rename-project" data-n="${esc(name)}">Renombrar</button><label class="btn" style="gap:10px">Color <input type="color" value="${colorOf(name)}" data-act="proj-color" data-n="${esc(name)}" style="width:28px;height:28px;border:0;background:none;padding:0"></label><button class="btn" data-act="arch-project" data-n="${esc(name)}">${meta.archived ? 'Reactivar' : 'Archivar'}</button><button class="btn" data-act="csv-project" data-n="${esc(name)}">Exportar</button></div></div>
+      <div class="grid">
+        <div class="card"><span class="small muted">Horas imputadas</span><span class="val num">${fh(total, 1)}</span></div>
+        <div class="card"><span class="small muted">Días con horas</span><span class="val num">${days.size}</span></div>
+        <div class="card"><span class="small muted">Periodo</span><span class="val" style="font-size:22px">${es.length ? shortDate(es[es.length - 1].date) + ' ' + es[es.length - 1].date.slice(0, 4) + ' – ' + shortDate(es[0].date) + ' ' + es[0].date.slice(0, 4) : '—'}</span></div>
+      </div>
+      <div class="grid2">
+        <div class="card pad"><h2>Por tipo de tarea</h2>${tl.map(([t, h]) => `<div style="display:flex;flex-direction:column;gap:6px"><div class="row between"><span>${esc(t)}</span><span class="num">${fh(h, 1)} · ${Math.round((h / total) * 100)} %</span></div><div class="hbar"><i style="width:${(h / tt) * 100}%;background:var(--moss)"></i></div></div>`).join('') || '<div class="empty">Sin horas.</div>'}</div>
+        <div class="card pad"><h2>Por mes</h2>${ml.map(([m, h]) => `<div class="row" style="gap:12px"><span class="small" style="width:84px">${cap(MESES[+m.slice(5) - 1].slice(0, 3))} ${m.slice(0, 4)}</span><div class="hbar" style="flex:1"><i style="width:${(h / mmax) * 100}%;background:${colorOf(name)}"></i></div><span class="num small" style="width:60px;text-align:right">${fh(h, 1)}</span></div>`).join('') || '<div class="empty">Sin horas.</div>'}</div>
+      </div>
+      <div class="card pad"><div class="row between"><h2>Registros</h2><span class="small muted">${es.length}${es.length > 200 ? ' · se muestran los 200 últimos' : ''}</span></div>
+        <div class="scroll"><table class="tbl"><thead><tr><th>Fecha</th><th>Horario</th><th>Tarea</th><th class="hide-m">Notas</th><th class="r">Horas</th></tr></thead>
+        <tbody>${es.slice(0, 200).map((e) => `<tr class="click" data-go="#/hoy?d=${e.date}" tabindex="0"><td>${shortDate(e.date)} ${e.date.slice(0, 4)}</td><td class="num">${hm(e.start)}–${hm(e.end)}</td><td>${esc(e.task || '')}</td><td class="hide-m muted">${esc(e.notes || '')}</td><td class="r num">${fnum(entryHours(e), 2)}</td></tr>`).join('')}</tbody></table></div></div>`;
+  }
+
+  // ───────────────────────── Vista: Ausencias ─────────────────────────
+  function viewAusencias(p) {
+    const y = +(p.get('y') || new Date().getFullYear());
+    const list = S.absences.filter((a) => a.date.slice(0, 4) === String(y) || (a.type === 'Vacaciones' && a.vacYear === y)).sort((a, b) => (a.date < b.date ? -1 : 1));
+    const vu = vacUsed(y), vt = vacTotal(y);
+    const groups = new Map();
+    for (const a of list) { const k = a.type; const g = groups.get(k) || []; g.push(a); groups.set(k, g); }
+    const years = index().years;
+    const dots = Array.from({ length: Math.max(vt, Math.ceil(vu.n)) }, (_, i) => `<i class="${i < vu.n ? 'u' : ''}"></i>`).join('');
+    const groupHtml = [...groups.entries()].map(([t, g]) => `
+      <div class="card pad"><div class="row between"><h2>${esc(t)}</h2><span class="small muted">${g.length} día${g.length === 1 ? '' : 's'}${absType(t).subtract ? ' · resta de la bolsa' : ''}</span></div>
+        <div class="list">${g.map((a) => `<div class="entry"><span class="t">${DIAS3[dow(a.date)]} ${shortDate(a.date)} ${a.date.slice(0, 4)}</span><div style="min-width:0"><div class="sub" style="color:var(--ink)">${esc(a.note || '')}${a.type === 'Vacaciones' && a.vacYear && a.vacYear !== +a.date.slice(0, 4) ? 'Vacaciones de ' + a.vacYear : ''}</div></div><span class="small muted">${a.hours == null ? 'Día completo' : fh(a.hours)}</span><div class="acts"><button class="btn ghost icon" data-act="del-abs" data-id="${a.id}" aria-label="Quitar">${ICON.del}</button></div></div>`).join('')}</div></div>`).join('');
+    return `
+      <div class="head"><div><p class="eyebrow">Festivos, vacaciones y bajas</p><h1>Ausencias ${y}</h1></div>
+        <div class="row"><select class="input" style="width:auto" data-act="abs-year" aria-label="Año">${[...new Set([...years, y + 1])].sort().reverse().map((v) => `<option ${v === y ? 'selected' : ''}>${v}</option>`).join('')}</select><button class="btn primary" data-act="absence-y" data-y="${y}">Añadir ausencia</button></div></div>
+      <div class="grid2">
+        <div class="card pad"><h2>Vacaciones ${y}</h2>
+          <div class="val serif" style="font-size:28px;font-weight:600">${fnum(vu.n, 1)} usados · ${fnum(Math.max(0, vt - vu.n), 1)} disponibles</div>
+          <div class="vdots">${dots}</div>
+          <div class="row"><span class="small muted">Días al año (${y}):</span><div class="stepper"><button class="btn icon sm" data-act="vac-y" data-y="${y}" data-d="-1" aria-label="Un día menos">−</button><output class="num" style="font-size:22px;min-width:60px">${vt}</output><button class="btn icon sm" data-act="vac-y" data-y="${y}" data-d="1" aria-label="Un día más">+</button></div>${S.settings.vacByYear[y] != null ? `<button class="btn sm ghost" data-act="vac-y-reset" data-y="${y}">Usar el general (${S.settings.vacDays})</button>` : ''}</div>
+          <span class="small muted">Cuentan los días laborables marcados como «Vacaciones ${y}», aunque se disfruten en enero del año siguiente.</span>
+        </div>
+        <div class="card pad"><h2>Resumen</h2>
+          ${S.settings.absTypes.map((t) => { const g = groups.get(t.name) || []; return `<div class="row between"><span>${esc(t.name)}</span><span class="num">${g.length}</span></div>`; }).join('')}
+          <span class="small muted">Las ausencias de día completo no restan de la bolsa. Puedes cambiarlo por tipo en <a href="#/ajustes">Ajustes</a>.</span>
+        </div>
+      </div>
+      ${groupHtml || '<div class="card empty">No hay ausencias en ' + y + '.</div>'}`;
+  }
+
+  // ───────────────────────── Vista: Análisis ─────────────────────────
+  function periodRange(per, ref) {
+    const d = parse(ref);
+    if (per === 'semana') { const m = monday(ref); return { from: m, to: addDays(m, 6), title: 'Semana ' + isoWeek(m) + ' · ' + shortDate(m) + ' – ' + shortDate(addDays(m, 6)) + ' ' + addDays(m, 6).slice(0, 4), prev: addDays(m, -7), next: addDays(m, 7) }; }
+    if (per === 'mes') { const f = iso(new Date(d.getFullYear(), d.getMonth(), 1)); const t = iso(new Date(d.getFullYear(), d.getMonth() + 1, 0)); return { from: f, to: t, title: cap(MESES[d.getMonth()]) + ' ' + d.getFullYear(), prev: iso(new Date(d.getFullYear(), d.getMonth() - 1, 1)), next: iso(new Date(d.getFullYear(), d.getMonth() + 1, 1)) }; }
+    if (per === 'total') { const ks = [...index().byDate.keys()].sort(); return { from: ks[0] || todayISO(), to: todayISO() > (ks[ks.length - 1] || '') ? todayISO() : ks[ks.length - 1], title: 'Todo el registro' }; }
+    const y = d.getFullYear();
+    return { from: y + '-01-01', to: y + '-12-31', title: String(y), prev: (y - 1) + '-01-01', next: (y + 1) + '-01-01' };
+  }
+  function viewAnalisis(p) {
+    const per = ['semana', 'mes', 'año', 'total'].includes(p.get('p')) ? p.get('p') : 'año';
+    let ref = p.get('r');
+    if (!ref && p.get('y')) ref = p.get('y') + '-01-01';
+    if (!ref) { const ks = [...index().byDate.keys()].sort(); ref = todayISO(); if (per === 'año' && ks.length && !ks.some((k) => k.startsWith(ref.slice(0, 4)))) ref = ks[ks.length - 1]; }
+    const R = periodRange(per, ref);
+    const end = R.to < todayISO() ? R.to : todayISO();
+    const link = (pp, rr) => '#/analisis?p=' + encodeURIComponent(pp) + (rr ? '&r=' + rr : '');
+    // Agrupación de las barras: días (semana y mes), meses (año), años (total)
+    const bucketOf = per === 'año' ? (s) => +s.slice(5, 7) - 1 : per === 'total' ? (s) => s.slice(0, 4) : (s) => s;
+    const buckets = new Map();
+    if (per === 'año') for (let i = 0; i < 12; i++) buckets.set(i, { label: MES1[i], long: cap(MESES[i]), worked: 0, bolsa: 0, expected: 0, has: false });
+    else if (per === 'total') for (let y = +R.from.slice(0, 4); y <= +R.to.slice(0, 4); y++) buckets.set(String(y), { label: String(y), long: String(y), worked: 0, bolsa: 0, expected: 0, has: false });
+    else for (let d = R.from; d <= R.to; d = addDays(d, 1)) buckets.set(d, { label: per === 'semana' ? DIAS3[dow(d)] + ' ' + parse(d).getDate() : String(parse(d).getDate()), long: longDate(d), worked: 0, bolsa: 0, expected: 0, has: false, weekend: !isWeekday(d) });
+    let bolsaT = 0, days = 0;
+    const absC = new Map();
+    for (let d = R.from; d <= end; d = addDays(d, 1)) {
+      const x = day(d); const b = buckets.get(bucketOf(d));
+      if (!x.has) continue;
+      b.worked += x.worked; b.bolsa += x.bolsa; b.expected += x.expected; b.has = true;
+      bolsaT += x.bolsa; if (x.worked > 0) days++;
+      for (const a of x.abs) absC.set(a.type, (absC.get(a.type) || 0) + 1);
+    }
+    const es = S.entries.filter((e) => e.date >= R.from && e.date <= R.to);
+    const total = es.reduce((a, e) => a + entryHours(e), 0);
+    const proj = new Map(), task = new Map(), wd = [0, 0, 0, 0, 0, 0, 0], wdn = [0, 1, 2, 3, 4, 5, 6].map(() => new Set());
+    for (const e of es) { proj.set(e.project, (proj.get(e.project) || 0) + entryHours(e)); const tk = e.task || 'Sin tipo de tarea'; task.set(tk, (task.get(tk) || 0) + entryHours(e)); wd[dow(e.date)] += entryHours(e); wdn[dow(e.date)].add(e.date); }
+    const pl = [...proj.entries()].sort((a, b) => b[1] - a[1]);
+    const tl = [...task.entries()].sort((a, b) => b[1] - a[1]);
+    const bl = [...buckets.values()];
+    const many = bl.length > 14;
+    const daily = per === 'semana' || per === 'mes';
+    const ref1 = daily ? jornadaFor(end) : per === 'año' ? 160 : 1760;
+    const refTxt = daily ? 'jornada ' + fh(ref1) : per === 'año' ? '160 h ≈ 20 días × 8 h' : '1.760 h ≈ 220 días × 8 h';
+    const mmax = Math.max(ref1 * 1.25, ...bl.map((b) => b.worked));
+    const cols = bl.map((b) => `<div class="col" title="${esc(b.long)}: ${fh(b.worked, 1)}${b.has ? ' · bolsa ' + sg(b.bolsa, 1) : ''}"><span class="xs muted num">${b.worked && !many ? fnum(b.worked, daily ? 1 : 0) : ''}</span><div class="b" style="height:${(b.worked / mmax) * 100}%;${b.weekend ? 'opacity:.55' : ''}" role="img" aria-label="${esc(b.long)}: ${fh(b.worked, 1)}"></div><span class="lab"${many ? ' style="font-size:10px"' : ''}>${many && +b.label % 5 !== 0 && b.label !== '1' ? '&nbsp;' : esc(b.label)}</span></div>`).join('');
+    const bmax = Math.max(daily ? 2 : 10, ...bl.map((b) => Math.abs(b.bolsa)));
+    const bcols = bl.map((b) => `<div class="col" title="${esc(b.long)}: ${b.has ? sg(b.bolsa, 1) : 'sin datos'}"><div class="half top">${b.bolsa > 0.05 ? `${many ? '' : `<span class="num">+${fnum(b.bolsa, 1)}</span>`}<div class="b pb" style="height:${(b.bolsa / bmax) * 80}%"></div>` : ''}</div><div class="half bot">${b.bolsa < -0.05 ? `<div class="b nb" style="height:${(-b.bolsa / bmax) * 80}%"></div>${many ? '' : `<span class="num">−${fnum(-b.bolsa, 1)}</span>`}` : ''}</div><span class="lab xs muted"${many ? ' style="font-size:10px"' : ''}>${many && +b.label % 5 !== 0 && b.label !== '1' ? '&nbsp;' : esc(b.label)}</span></div>`).join('');
+    const pt = pl.length ? pl[0][1] : 1, tt = tl.length ? tl[0][1] : 1;
+    const bar = (n, h, top, color) => `<div style="display:flex;flex-direction:column;gap:6px"><div class="row between" style="flex-wrap:nowrap"><span style="display:flex;gap:8px;align-items:center;min-width:0"><span class="dot" style="background:${color}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(n)}</span></span><span class="num small" style="white-space:nowrap">${fh(h, 1)} · ${Math.round((h / total) * 100)} %</span></div><div class="hbar"><i style="width:${(h / top) * 100}%;background:${color}"></i></div></div>`;
+    const years = index().years.filter((y) => S.entries.some((e) => e.date.startsWith(String(y))));
+    const cmp = years.map((yy) => { const s = yearStats(yy); return `<tr class="click" data-go="${link('año', yy + '-01-01')}" tabindex="0"><td>${yy}</td><td class="r num">${fnum(s.worked, 1)}</td><td class="r num">${s.days}</td><td class="r num">${s.days ? fnum(s.worked / s.days, 2) : '—'}</td><td class="r num ${signCls(s.bolsa)}">${sg(s.bolsa, 1)}</td><td class="r num">${fnum(vacUsed(yy).n, 1)} / ${vacTotal(yy)}</td></tr>`; }).join('');
+    const wdRows = [1, 2, 3, 4, 5, 6, 0].filter((i) => wdn[i].size).map((i) => `<div class="row" style="gap:12px"><span class="small" style="width:40px">${DIAS3[i]}</span><div class="hbar" style="flex:1"><i style="width:${(wd[i] / wdn[i].size / 12) * 100}%;background:var(--moss)"></i></div><span class="num small" style="width:64px;text-align:right">${fh(wd[i] / wdn[i].size, 2)}</span></div>`).join('');
+    const perLbl = { semana: 'Semana', mes: 'Mes', 'año': 'Año', total: 'Total' };
+    const byLbl = daily ? 'día' : per === 'año' ? 'mes' : 'año';
+    const fileTag = per === 'total' ? 'todo' : per === 'año' ? R.from.slice(0, 4) : R.from + '_' + R.to;
+    return `
+      <div class="head"><div><p class="eyebrow">Análisis · ${perLbl[per].toLowerCase()}</p><h1>${esc(R.title)}</h1></div>
+        <div class="row">
+          <div class="chips" role="group" aria-label="Periodo">${Object.keys(perLbl).map((k) => `<button class="chip" aria-pressed="${k === per}" data-go="${link(k, ref)}">${perLbl[k]}</button>`).join('')}</div>
+          ${R.prev ? `<button class="btn icon" data-go="${link(per, R.prev)}" aria-label="Periodo anterior">${ICON.prev}</button><button class="btn icon" data-go="${link(per, R.next)}" aria-label="Periodo siguiente">${ICON.next}</button>` : ''}
+          ${per !== 'total' && !(todayISO() >= R.from && todayISO() <= R.to) ? `<button class="btn" data-go="${link(per, todayISO())}">Actual</button>` : ''}
+          <button class="btn" data-act="csv-range" data-from="${R.from}" data-to="${R.to}" data-n="Horas_${fileTag}.csv">Exportar</button>
+        </div></div>
+      <div class="grid">
+        <div class="card"><span class="small muted">Horas imputadas</span><span class="val num">${fh(total, 1)}</span><span class="small muted">${todayISO() >= R.from && todayISO() <= R.to ? 'hasta hoy' : 'en el periodo'}</span></div>
+        <div class="card"><span class="small muted">Días trabajados</span><span class="val num">${days}</span><span class="small muted">media ${fh(days ? total / days : 0, 2)} por día</span></div>
+        <div class="card"><span class="small muted">Proyectos con horas</span><span class="val num">${pl.length}</span><span class="small muted">${pl.length ? esc(shortProj(pl[0][0])) + ' ' + Math.round((pl[0][1] / total) * 100) + ' %' : ''}</span></div>
+        <div class="card"><span class="small muted">Bolsa del periodo</span><span class="val num ${signCls(bolsaT)}">${sg(bolsaT, 1)}</span><span class="small muted">${[...absC.entries()].map(([k, v]) => v + ' ' + k.toLowerCase()).join(' · ') || 'sin ausencias'}</span></div>
+      </div>
+      <div class="grid2">
+        <div class="card pad"><div class="row between"><h2>Horas por ${byLbl}</h2><span class="xs muted">línea: ${refTxt}</span></div>
+          <div class="chart"><div class="ref" style="bottom:calc((100% - 58px) * ${ref1 / mmax} + 24px)"><span>${fnum(ref1, 0)} h</span></div>${cols}</div></div>
+        <div class="card pad"><h2>Bolsa por ${byLbl}</h2><div class="bchart">${bcols}</div><span class="xs muted">Musgo: horas a favor. Arcilla: horas que faltan.</span></div>
+      </div>
+      <div class="grid2">
+        <div class="card pad"><h2>Proyectos con más horas</h2>${pl.slice(0, 10).map(([n, h]) => bar(n, h, pt, colorOf(n))).join('') || '<div class="empty">Sin datos en este periodo.</div>'}${pl.length > 10 ? `<span class="small muted">y ${pl.length - 10} proyectos más · <a href="#/proyectos">ver todos</a></span>` : ''}</div>
+        <div class="card pad"><h2>Tipo de tarea</h2>${tl.slice(0, 10).map(([n, h]) => bar(n, h, tt, '#B5835A')).join('') || '<div class="empty">Sin datos en este periodo.</div>'}</div>
+      </div>
+      <div class="grid2">
+        <div class="card pad"><h2>Media por día de la semana</h2>${wdRows || '<div class="empty">Sin datos.</div>'}<span class="xs muted">Horas medias en los días con registro. Barra completa = 12 h.</span></div>
+        <div class="card pad"><h2>Comparativa de años</h2><div class="scroll"><table class="tbl"><thead><tr><th>Año</th><th class="r">Horas</th><th class="r">Días</th><th class="r">Media</th><th class="r">Bolsa</th><th class="r">Vacac.</th></tr></thead><tbody>${cmp}</tbody></table></div></div>
+      </div>
+      <p class="small muted">No cuentan festivos, vacaciones ni bajas. La bolsa de periodos pasados se calcula con las reglas actuales de Ajustes.</p>`;
+  }
+
+  // ───────────────────────── Vista: Ajustes ─────────────────────────
+  function taskUsage() {
+    const c = new Map();
+    for (const e of S.entries) if (e.task) c.set(e.task, (c.get(e.task) || 0) + 1);
+    return c;
+  }
+  function tasksCard() {
+    const use = taskUsage();
+    const arch = new Set(S.settings.tasksArchived || []);
+    const all = new Set([...S.settings.tasks, ...use.keys()]);
+    const act = [...all].filter((t) => !arch.has(t)).sort((a, b) => (use.get(b) || 0) - (use.get(a) || 0) || a.localeCompare(b));
+    const ar = [...arch].filter((t) => all.has(t) || use.has(t)).sort();
+    const row = (t, archived) => `<tr><td>${esc(t)}</td><td class="r num">${use.get(t) || 0}</td><td class="r" style="white-space:nowrap">${archived
+      ? `<button class="btn sm" data-act="task-restore" data-t="${esc(t)}">Recuperar</button>`
+      : `<button class="btn ghost icon" data-act="task-rename" data-t="${esc(t)}" aria-label="Renombrar ${esc(t)}" title="Renombrar">${ICON.edit}</button><button class="btn ghost icon" data-act="task-del" data-t="${esc(t)}" aria-label="Quitar ${esc(t)}" title="Quitar">${ICON.del}</button>`}</td></tr>`;
+    return `<div class="card pad"><div class="row between"><h2>Tipos de tarea</h2><span class="small muted">${act.length} activos${ar.length ? ' · ' + ar.length + ' archivados' : ''}</span></div>
+      <span class="small muted">Son los que aparecen al imputar. Al <strong>renombrar</strong> uno, el cambio se aplica a todos tus registros. Al <strong>quitar</strong> uno que ya se ha usado, eliges entre archivarlo (deja de proponerse, pero el histórico lo conserva) o pasar sus registros a otro tipo. No se pierde ninguna hora.</span>
+      <div class="row"><input class="input" id="newtask" placeholder="Nuevo tipo de tarea" style="max-width:320px"><button class="btn" data-act="task-add">Añadir</button></div>
+      <div class="scroll" style="max-height:440px;overflow-y:auto"><table class="tbl compact"><thead><tr><th>Tipo</th><th class="r">Registros</th><th class="r"></th></tr></thead><tbody>${act.map((t) => row(t, false)).join('')}</tbody></table></div>
+      ${ar.length ? `<details><summary class="small" style="cursor:pointer;min-height:32px">Archivados (${ar.length})</summary><table class="tbl compact"><tbody>${ar.map((t) => row(t, true)).join('')}</tbody></table></details>` : ''}
+    </div>`;
+  }
+  function renameTask(old, nn) {
+    nn = nn.trim(); if (!nn || nn === old) return;
+    const exists = taskUsage().has(nn) || S.settings.tasks.includes(nn);
+    if (exists && !confirm('Ya existe «' + nn + '». ¿Unir «' + old + '» con «' + nn + '»? Sus registros pasarán a «' + nn + '».')) return;
+    let n = 0;
+    for (const e of S.entries) if (e.task === old) { e.task = nn; n++; }
+    if (S.running && S.running.task === old) S.running.task = nn;
+    S.settings.tasks = [...new Set(S.settings.tasks.map((t) => (t === old ? nn : t)))];
+    if (!S.settings.tasks.includes(nn)) S.settings.tasks.push(nn);
+    S.settings.tasksArchived = (S.settings.tasksArchived || []).filter((t) => t !== old && t !== nn);
+    persist(); rerender(); toast('Renombrado en ' + n + ' registro' + (n === 1 ? '' : 's'));
+  }
+  function deleteTask(t) {
+    const n = taskUsage().get(t) || 0;
+    if (!n) { S.settings.tasks = S.settings.tasks.filter((x) => x !== t); persist(); rerender(); toast('Quitado «' + t + '»'); return; }
+    const others = taskNames().filter((x) => x !== t);
+    openDialog(`<h2>Quitar «${esc(t)}»</h2>
+      <p>Este tipo está en <strong>${n}</strong> registro${n === 1 ? '' : 's'}. ¿Qué hacemos con ellos?</p>
+      <label class="switch"><input type="radio" name="td" value="arch" checked> Archivarlo: deja de proponerse al imputar y los registros lo conservan</label>
+      <label class="switch"><input type="radio" name="td" value="move"> Pasar sus registros a otro tipo:</label>
+      <select class="input" id="td-to" style="margin-left:30px;width:calc(100% - 30px)">${others.map((o) => `<option>${esc(o)}</option>`).join('')}</select>
+      <div class="row end" style="margin-top:16px"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="td-ok">Aceptar</button></div>`,
+    (dlg) => {
+      $('#td-to', dlg).onfocus = () => { dlg.querySelector('input[value="move"]').checked = true; };
+      $('#td-ok', dlg).onclick = () => {
+        const mode = dlg.querySelector('input[name="td"]:checked').value;
+        closeDialog();
+        if (mode === 'move') renameTask(t, $('#td-to', dlg).value);
+        else { S.settings.tasksArchived = [...new Set([...(S.settings.tasksArchived || []), t])]; S.settings.tasks = S.settings.tasks.filter((x) => x !== t); persist(); rerender(); toast('Archivado «' + t + '»'); }
+      };
+    });
+  }
+  function viewAjustes() {
+    const s = S.settings;
+    const j = curJornada();
+    const jl = s.jornada.slice().sort((a, b) => (a.from < b.from ? -1 : 1));
+    return `
+      <div class="head"><div><p class="eyebrow">Ajustes generales</p><h1>Ajustes</h1><p class="muted" style="max-width:640px;margin:8px 0 0">Valores para calcular la bolsa de horas y los días libres. Puedes cambiarlos cuando quieras.</p></div></div>
+      <div class="grid2">
+        <div class="card pad"><h2>Jornada laboral</h2><span class="small muted">Horas teóricas por día laborable. La bolsa del día es lo trabajado menos esta cifra.</span>
+          <div class="row"><div class="stepper"><button class="btn icon" data-act="jor" data-d="-0.5" aria-label="Media hora menos">−</button><output class="num">${fnum(j, 2)} h</output><button class="btn icon" data-act="jor" data-d="0.5" aria-label="Media hora más">+</button></div>
+          <div class="field" style="width:170px"><label for="jfrom">Aplicar desde</label><input class="input" type="date" id="jfrom" value="${jl[jl.length - 1].from > '2000-01-01' ? jl[jl.length - 1].from : ''}" placeholder="siempre"></div></div>
+          <span class="xs muted">Deja «Aplicar desde» vacío para usarla en todo el historial. ${jl.length > 1 ? 'Historial: ' + jl.map((x) => fnum(x.h, 2) + ' h desde ' + (x.from === '2000-01-01' ? 'siempre' : shortDate(x.from) + ' ' + x.from.slice(0, 4))).join(' · ') + ` <button class="btn sm ghost" data-act="jor-clear">Unificar</button>` : ''}</span>
+          <div class="lbl" style="margin-top:6px">Horario habitual (propone las horas al imputar)</div>
+          <div class="fields">
+            <div class="field"><label for="h-m1">Mañana, de</label><input class="input num" type="time" id="h-m1" data-h="m1" value="${s.horario.m1}"></div>
+            <div class="field"><label for="h-m2">a</label><input class="input num" type="time" id="h-m2" data-h="m2" value="${s.horario.m2}"></div>
+            <div class="field"><label for="h-t1">Tarde, de</label><input class="input num" type="time" id="h-t1" data-h="t1" value="${s.horario.t1}"></div>
+            <div class="field"><label for="h-t2">a</label><input class="input num" type="time" id="h-t2" data-h="t2" value="${s.horario.t2}"></div>
+          </div>
+          <span class="xs muted">Las horas se registran en múltiplos de 15 minutos (9:00, 9:15, 9:30…), también con el cronómetro.</span>
+        </div>
+        <div class="card pad"><h2>Vacaciones al año</h2><span class="small muted">Días laborables. Los no disfrutados pueden pasar a enero del año siguiente como «Vacaciones ${new Date().getFullYear()}».</span>
+          <div class="stepper"><button class="btn icon" data-act="vac" data-d="-1" aria-label="Un día menos">−</button><output class="num">${s.vacDays} días</output><button class="btn icon" data-act="vac" data-d="1" aria-label="Un día más">+</button></div>
+          <span class="xs muted">Para un año concreto, ajústalo en Ausencias.</span>
+          <h2 style="margin-top:10px">Tipos de ausencia</h2>
+          <span class="small muted">Por defecto no restan de la bolsa. Marca «Resta» en los que se descuentan de tus horas (como Asuntos propios en tu Excel).</span>
+          <div>${s.absTypes.map((t, i) => `<div class="row between" style="border-top:1px solid var(--soft);padding:4px 0"><span>${esc(t.name)}</span><span class="row"><label class="switch small"><input type="checkbox" data-act="abs-sub" data-i="${i}" ${t.subtract ? 'checked' : ''}> Resta</label>${DEFAULT_ABS.some((d) => d.name === t.name) ? '' : `<button class="btn ghost icon" data-act="abs-type-del" data-i="${i}" aria-label="Quitar tipo">${ICON.del}</button>`}</span></div>`).join('')}</div>
+          <div class="row"><input class="input" id="newabs" placeholder="Nuevo tipo (p. ej. Formación)" style="max-width:260px"><button class="btn sm" data-act="abs-type-add">Añadir</button></div>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="card pad"><h2>Archivo</h2>
+          <span class="small muted">Todo (registros, ausencias, proyectos y ajustes) se guarda en este navegador y, además, en el archivo .json que elijas. Úsalo como copia de seguridad o para pasar los datos a otro equipo.</span>
+          <div class="note">Archivo actual: <strong data-filebadge></strong>${hasFS ? '' : '<br>Este navegador no permite escribir directamente en un archivo: «Guardar» descarga una copia.'}</div>
+          <div class="row"><button class="btn" data-act="file-new">Nuevo</button><button class="btn" data-act="file-open">Abrir…</button><button class="btn primary" data-act="file-save">Guardar</button><button class="btn" data-act="file-saveas">Guardar como…</button><button class="btn" data-act="file-merge">Combinar…</button></div>
+          <span class="xs muted"><strong>Abrir</strong> sustituye los datos actuales por los del archivo. <strong>Combinar</strong> añade los de otro archivo (por ejemplo, el del móvil) a los actuales, sin borrar nada y saltando los repetidos.</span>
+          ${hasFS ? `<label class="switch small"><input type="checkbox" data-act="autosave" ${s.autosave ? 'checked' : ''}> Guardar automáticamente en el archivo al hacer cambios</label>` : ''}
+        </div>
+        <div class="card pad"><h2>Importar y exportar</h2>
+          <span class="small muted">Importa tu Excel de control de horas (una hoja por año, columnas Fecha, Hora inicio, Hora fin, Horas, Proyecto, Tipo de tarea, Notas). Los días que ya existan se sustituyen.</span>
+          <div class="row"><button class="btn primary" data-act="import-xlsx">Importar Excel…</button><button class="btn" data-act="csv-all">Exportar todo a Excel (CSV)</button></div>
+          <span class="xs muted">${S.entries.length.toLocaleString('es-ES')} registros · ${S.absences.length} ausencias · ${projectNames().length} proyectos</span>
+        </div>
+      </div>
+      ${tasksCard()}
+      <div class="row between">
+        <button class="btn" data-act="reset">Restablecer (8 h · 22 días)</button>
+        <button class="btn danger" data-act="wipe">Borrar todos los datos del navegador</button>
+      </div>`;
+  }
+
+  // ───────────────────────── Enrutado y eventos ─────────────────────────
+  function route() {
+    const { path, p } = qs();
+    const views = { hoy: viewHoy, semana: viewSemana, proyectos: viewProyectos, ausencias: viewAusencias, analisis: viewAnalisis, ajustes: viewAjustes };
+    const v = views[path] || viewHoy;
+    const active = views[path] ? path : 'hoy';
+    const scrollY = window.scrollY;
+    const focusId = document.activeElement && document.activeElement.id;
+    $('#app').innerHTML = frame(active, v(p));
+    document.title = (NAV.find((n) => n[0] === active) || NAV[0])[1] + ' · Jornada';
+    updateFileBadge();
+    if (route.keepScroll) { window.scrollTo(0, scrollY); route.keepScroll = false; if (focusId && document.getElementById(focusId)) document.getElementById(focusId).focus(); }
+  }
+  function rerender() { route.keepScroll = true; route(); }
+
+  function onClick(ev) {
+    const g = ev.target.closest('[data-go]');
+    if (g) { ev.preventDefault(); go(g.getAttribute('data-go')); return; }
+    const b = ev.target.closest('[data-act]');
+    if (!b || b.tagName === 'INPUT' || b.tagName === 'SELECT' || b.tagName === 'TEXTAREA') return;
+    const act = b.getAttribute('data-act');
+    const id = b.getAttribute('data-id');
+    const date = qs().p.get('d') || todayISO();
+    const A = {
+      'file-new': fileNew, 'file-open': fileOpen, 'file-merge': fileMerge, 'file-save': fileSave, 'file-saveas': fileSaveAs,
+      add() {
+        const s = roundH(toH(form.start)), e = roundH(toH(form.end));
+        if (!form.project.trim()) { toast('Elige o escribe un proyecto'); $('#f-p').focus(); return; }
+        if (!(e > s)) { toast('La hora de fin debe ser posterior a la de inicio'); $('#f-e').focus(); return; }
+        const overl = day(date).entries.find((x) => s < x.end - 0.001 && e > x.start + 0.001);
+        S.entries.push({ id: uid(), date, start: round2(s), end: round2(e), project: form.project.trim(), task: form.task.trim(), notes: form.notes.trim() });
+        persist();
+        const keep = { project: form.project.trim(), task: form.task.trim() };
+        form = null; resetForm(date, keep); rerender();
+        toast('Añadido ' + fh(e - s) + (overl ? ' · se solapa con ' + hm(overl.start) + '–' + hm(overl.end) : ''));
+      },
+      start() { startTimer(form.project.trim(), form.task.trim(), form.notes.trim()); },
+      quick() {
+        const c = recentCombos(6)[+b.getAttribute('data-i')];
+        if (!c) return;
+        if (date === todayISO() && !S.running) { startTimer(c.project, c.task, ''); toast('En marcha: ' + c.project); }
+        else { form.project = c.project; form.task = c.task; rerender(); }
+      },
+      stop: stopTimer,
+      'cancel-run'() { if (confirm('¿Descartar el cronómetro sin guardar?')) { S.running = null; persist(); rerender(); } },
+      edit() { entryDialog(S.entries.find((e) => e.id === id)); },
+      dup() { const e = S.entries.find((x) => x.id === id); form.project = e.project; form.task = e.task; form.notes = e.notes || ''; rerender(); $('#f-s').focus(); },
+      del() {
+        const e = S.entries.find((x) => x.id === id);
+        S.entries = S.entries.filter((x) => x.id !== id); persist(); form = null; rerender();
+        toastUndo('Entrada borrada', () => { S.entries.push(e); persist(); form = null; rerender(); });
+      },
+      'del-abs'() {
+        const a = S.absences.find((x) => x.id === id);
+        S.absences = S.absences.filter((x) => x.id !== id); persist(); rerender();
+        toastUndo('Ausencia quitada', () => { S.absences.push(a); persist(); rerender(); });
+      },
+      absence() { absenceDialog(date); },
+      'absence-y'() { const y = b.getAttribute('data-y'); absenceDialog(String(y) === String(new Date().getFullYear()) ? todayISO() : y + '-01-01'); },
+      'copy-day'() {
+        const from = b.getAttribute('data-from');
+        for (const e of day(from).entries) S.entries.push(Object.assign({}, e, { id: uid(), date }));
+        persist(); form = null; rerender(); toast('Tareas copiadas. Ajusta las horas si hace falta.');
+      },
+      'csv-week'() { exportCSV(b.getAttribute('data-from'), b.getAttribute('data-to'), 'Horas_semana_' + b.getAttribute('data-from') + '.csv'); },
+      'csv-range'() { exportCSV(b.getAttribute('data-from'), b.getAttribute('data-to'), b.getAttribute('data-n')); },
+      'csv-year'() { const y = b.getAttribute('data-y'); exportCSV(y + '-01-01', y + '-12-31', 'Horas_' + y + '.csv'); },
+      'csv-all'() { const ds = [...index().byDate.keys()].sort(); if (!ds.length) return toast('No hay datos'); exportCSV(ds[0], ds[ds.length - 1], 'Horas_todo.csv'); },
+      'csv-project'() {
+        const n = b.getAttribute('data-n');
+        const rows = [['Fecha', 'Hora inicio', 'Hora fin', 'Horas', 'Proyecto', 'Tipo de tarea', 'Notas']].concat(S.entries.filter((e) => e.project === n).sort((a, c) => (a.date + hm2(a.start) < c.date + hm2(c.start) ? -1 : 1)).map((e) => [e.date, hm(e.start), hm(e.end), String(round2(entryHours(e))).replace('.', ','), e.project, e.task || '', e.notes || '']));
+        download(n.replace(/[^\w\- ]+/g, '') + '.csv', '﻿' + rows.map((r) => r.map((c) => (/[;"\n]/.test(c) ? '"' + String(c).replace(/"/g, '""') + '"' : c)).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+      },
+      'new-project'() {
+        const n = prompt('Nombre del proyecto (con código, p. ej. «26-050 Casa Puçol»):');
+        if (n && n.trim()) { S.projects[n.trim()] = S.projects[n.trim()] || {}; persist(); go('#/proyectos?n=' + encodeURIComponent(n.trim())); }
+      },
+      'rename-project'() {
+        const old = b.getAttribute('data-n');
+        const n = prompt('Nuevo nombre para «' + old + '» (se cambia en todos los registros):', old);
+        if (!n || !n.trim() || n.trim() === old) return;
+        const nn = n.trim();
+        for (const e of S.entries) if (e.project === old) e.project = nn;
+        if (S.running && S.running.project === old) S.running.project = nn;
+        S.projects[nn] = Object.assign({}, S.projects[old] || {}, S.projects[nn] || {}); delete S.projects[old];
+        persist(); go('#/proyectos?n=' + encodeURIComponent(nn));
+      },
+      'arch-project'() { const n = b.getAttribute('data-n'); S.projects[n] = Object.assign({}, S.projects[n] || {}); S.projects[n].archived = !S.projects[n].archived; persist(); rerender(); toast(S.projects[n].archived ? 'Archivado: ya no aparece al imputar' : 'Reactivado'); },
+      jor() {
+        const d = +b.getAttribute('data-d');
+        const from = $('#jfrom').value || '2000-01-01';
+        const nv = Math.min(12, Math.max(1, curJornada() + d));
+        let list = S.settings.jornada.filter((x) => x.from !== from);
+        if (from === '2000-01-01') list = [];
+        list.push({ from, h: nv });
+        S.settings.jornada = list; persist(); rerender();
+      },
+      'jor-clear'() { S.settings.jornada = [{ from: '2000-01-01', h: curJornada() }]; persist(); rerender(); },
+      vac() { S.settings.vacDays = Math.min(60, Math.max(0, S.settings.vacDays + +b.getAttribute('data-d'))); persist(); rerender(); },
+      'vac-y'() { const y = b.getAttribute('data-y'); S.settings.vacByYear[y] = Math.min(60, Math.max(0, vacTotal(+y) + +b.getAttribute('data-d'))); persist(); rerender(); },
+      'vac-y-reset'() { delete S.settings.vacByYear[b.getAttribute('data-y')]; persist(); rerender(); },
+      'abs-type-add'() { const v = $('#newabs').value.trim(); if (!v || S.settings.absTypes.some((t) => t.name.toLowerCase() === v.toLowerCase())) return; S.settings.absTypes.push({ name: v, subtract: false }); persist(); rerender(); },
+      'abs-type-del'() { S.settings.absTypes.splice(+b.getAttribute('data-i'), 1); persist(); rerender(); },
+      'import-xlsx': importExcelFlow,
+      'task-add'() { const v = $('#newtask').value.trim(); if (!v) return; S.settings.tasksArchived = (S.settings.tasksArchived || []).filter((t) => t !== v); if (!S.settings.tasks.includes(v)) S.settings.tasks.push(v); persist(); rerender(); toast('Añadido «' + v + '»'); },
+      'task-rename'() { const t = b.getAttribute('data-t'); const n = prompt('Nuevo nombre para «' + t + '» (se cambia en todos los registros):', t); if (n != null) renameTask(t, n); },
+      'task-del'() { deleteTask(b.getAttribute('data-t')); },
+      'task-restore'() { const t = b.getAttribute('data-t'); S.settings.tasksArchived = S.settings.tasksArchived.filter((x) => x !== t); if (!S.settings.tasks.includes(t)) S.settings.tasks.push(t); persist(); rerender(); },
+      reset() { if (!confirm('¿Volver a jornada de 8 h, 22 días de vacaciones y horario 9–14 / 15:30–18:30?')) return; const d = defaults().settings; Object.assign(S.settings, { jornada: d.jornada, vacDays: 22, vacByYear: {}, horario: d.horario }); persist(); rerender(); toast('Ajustes restablecidos'); },
+      wipe() {
+        if (!confirm('Se borrarán TODOS los registros, ausencias y ajustes guardados en este navegador. Tu archivo .json, si lo tienes, no se toca. ¿Continuar?')) return;
+        S = defaults(); fileHandle = null; fileName = null; kvSet('file', null); persist({ clean: true }); dirty = false; go('#/hoy');
+      }
+    };
+    if (A[act]) { ev.preventDefault(); A[act](); }
+  }
+  function toastUndo(msg, undo) {
+    toast(msg);
+    const t = $('.toast');
+    const u = document.createElement('button');
+    u.textContent = 'Deshacer'; u.className = 'btn sm'; u.style.marginLeft = '12px'; u.style.minHeight = '32px';
+    u.onclick = () => { undo(); t.hidden = true; };
+    t.appendChild(u);
+  }
+  function onInput(ev) {
+    const el = ev.target;
+    const f = el.getAttribute('data-f');
+    if (f && form) {
+      form[f] = el.value;
+      if (f === 'start' || f === 'end') { const s = toH(form.start), e = toH(form.end); const d = $('#fdur'); if (d) d.textContent = e > s ? fh(e - s) : ''; }
+      return;
+    }
+    const act = el.getAttribute('data-act');
+    if (act === 'proj-search') { clearTimeout(onInput.t); onInput.t = setTimeout(() => { const { p } = qs(); p.set('q', el.value); history.replaceState(null, '', '#/proyectos?' + p.toString()); rerender(); const s = $('[data-act="proj-search"]'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }, 250); }
+  }
+  function onChange(ev) {
+    const el = ev.target;
+    const act = el.getAttribute('data-act');
+    if (el.type === 'time' && el.value) { const v = hm2(roundH(toH(el.value))); if (v !== el.value) { el.value = v; if (el.getAttribute('data-f') && form) { form[el.getAttribute('data-f')] = v; const fs2 = toH(form.start), fe2 = toH(form.end); const dd = $('#fdur'); if (dd) dd.textContent = fe2 > fs2 ? fh(fe2 - fs2) : ''; } } }
+    const h = el.getAttribute('data-h');
+    if (h) { S.settings.horario[h] = el.value; persist(); form = null; return; }
+    if (el.getAttribute('data-f') === 'project' && form) {
+      // al elegir proyecto, propone la última tarea usada en él
+      const last = S.entries.filter((e) => e.project === el.value).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+      if (last && last.task) { form.task = last.task; const t = $('#f-t'); if (t) t.value = last.task; }
+    }
+    if (!act) return;
+    const { p } = qs();
+    if (act === 'pick-date' && el.value) go('#/hoy?d=' + el.value);
+    else if (act === 'proj-year') { p.set('y', el.value); go('#/proyectos?' + p.toString()); }
+    else if (act === 'proj-arch') { if (el.checked) p.set('a', '1'); else p.delete('a'); go('#/proyectos?' + p.toString()); }
+    else if (act === 'proj-color') { const n = el.getAttribute('data-n'); S.projects[n] = Object.assign({}, S.projects[n] || {}, { color: el.value }); persist(); rerender(); }
+    else if (act === 'abs-year') go('#/ausencias?y=' + el.value);
+    else if (act === 'abs-sub') { S.settings.absTypes[+el.getAttribute('data-i')].subtract = el.checked; persist(); rerender(); }
+    else if (act === 'autosave') { S.settings.autosave = el.checked; persist(); }
+  }
+  function onKey(ev) {
+    if (ev.key === 'Enter' && ev.target.closest('tr[data-go]')) { go(ev.target.closest('tr[data-go]').getAttribute('data-go')); return; }
+    if (ev.key === 'Enter' && ev.target.getAttribute && ev.target.getAttribute('data-f')) { ev.preventDefault(); const b = $('#addbtn'); if (b) b.click(); }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); fileSave(); }
+  }
+
+  // ───────────────────────── Arranque ─────────────────────────
+  async function init() {
+    document.addEventListener('click', onClick);
+    document.addEventListener('input', onInput);
+    document.addEventListener('change', onChange);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
+    window.addEventListener('storage', (e) => { if (e.key === KEY) { S = load(); IDX = null; rerender(); } });
+    if (hasFS) {
+      const h = await kvGet('file');
+      if (h && h.name) { fileHandle = h; fileName = h.name; }
+    }
+    route();
+    setInterval(() => {
+      const c = $('#clock');
+      if (c && S.running) c.textContent = dur((Date.now() - new Date(S.running.startTs).getTime()) / 36e5);
+    }, 15000);
+    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+  // expuesto para pruebas
+  window.Jornada = { parseExcel, mergeData, get state() { return S; }, day, yearStats, vacUsed };
+  init();
+})();
