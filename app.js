@@ -623,7 +623,7 @@
       <div class="entry abs"><span class="t">${a.hours == null ? 'Día completo' : fh(a.hours)}</span>
         <div style="min-width:0"><div class="p"><span>${esc(a.type)}${a.type === 'Vacaciones' ? ' ' + (a.vacYear || date.slice(0, 4)) : ''}</span></div><div class="sub">${esc(a.note || (absType(a.type).subtract ? 'Resta de la bolsa' : 'No resta de la bolsa'))}</div></div>
         <span></span>
-        <div class="acts"><button class="btn ghost icon" data-act="del-abs" data-id="${a.id}" aria-label="Quitar ausencia">${ICON.del}</button></div></div>`).join('');
+        <div class="acts"><button class="btn ghost icon" data-act="edit-abs" data-id="${a.id}" aria-label="Editar ausencia">${ICON.edit}</button><button class="btn ghost icon" data-act="del-abs" data-id="${a.id}" aria-label="Quitar ausencia">${ICON.del}</button></div></div>`).join('');
     const rows = x.entries.map((e) => `
       <div class="entry"><span class="t num">${hm(e.start)} – ${hm(e.end)}</span>
         <div style="min-width:0"><div class="p"><span class="dot" style="background:${colorOf(e.project)}"></span><span>${esc(e.project)}</span></div><div class="sub">${esc(e.task || '')}${e.notes ? ' · ' + esc(e.notes) : ''}</div></div>
@@ -714,31 +714,38 @@
     });
   }
 
-  function absenceDialog(date) {
-    const types = S.settings.absTypes;
+  function absenceDialog(date, ex) {
+    const types = S.settings.absTypes.slice();
+    if (ex && !types.some((t) => t.name === ex.type)) types.push({ name: ex.type });
+    if (ex) date = ex.date;
     const y = +date.slice(0, 4);
+    const vy = ex && ex.vacYear ? ex.vacYear : y;
     openDialog(`
-      <h2>Marcar ausencia</h2>
+      <h2>${ex ? 'Editar ausencia' : 'Marcar ausencia'}</h2>
       <div class="fields">
-        <div class="field"><label for="a-t">Tipo</label><select class="input" id="a-t">${types.map((t) => `<option>${esc(t.name)}</option>`).join('')}</select></div>
+        <div class="field"><label for="a-t">Tipo</label><select class="input" id="a-t">${types.map((t) => `<option ${ex && ex.type === t.name ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>
         <div class="field"><label for="a-f">Desde</label><input class="input" type="date" id="a-f" value="${date}"></div>
         <div class="field"><label for="a-u">Hasta</label><input class="input" type="date" id="a-u" value="${date}"></div>
       </div>
       <div class="fields" style="margin-top:12px">
-        <div class="field"><label for="a-k">Duración</label><select class="input" id="a-k"><option value="full">Día completo</option><option value="part">Parte del día</option></select></div>
-        <div class="field" id="a-hw" hidden><label for="a-h">Horas justificadas</label><input class="input num" type="number" min="0" max="12" step="0.25" id="a-h" value="2"></div>
-        <div class="field" id="a-vw"><label for="a-v">Vacaciones del año</label><select class="input" id="a-v">${[y - 1, y, y + 1].map((v) => `<option ${v === y ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="field"><label for="a-k">Duración</label><select class="input" id="a-k"><option value="full">Día completo</option><option value="part" ${ex && ex.hours != null ? 'selected' : ''}>Parte del día</option></select></div>
+        <div class="field" id="a-hw" hidden><label for="a-h">Horas justificadas</label><input class="input num" type="number" min="0" max="12" step="0.25" id="a-h" value="${ex && ex.hours != null ? ex.hours : 2}"></div>
+        <div class="field" id="a-vw"><label for="a-v">Vacaciones del año</label><select class="input" id="a-v">${[...new Set([y - 1, y, y + 1, vy])].sort().map((v) => `<option ${v === vy ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
       </div>
-      <div class="field" style="margin-top:12px"><label for="a-n">Nota (p. ej. nombre del festivo)</label><input class="input" id="a-n"></div>
+      <div class="field" style="margin-top:12px"><label for="a-n">Nota (p. ej. nombre del festivo)</label><input class="input" id="a-n" value="${esc(ex ? ex.note || '' : '')}"></div>
       <p class="small muted">Solo se marcan días laborables (lunes a viernes). Las ausencias no restan de la bolsa salvo los tipos marcados así en Ajustes.</p>
-      <div class="row end" style="margin-top:16px"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="a-ok">Guardar</button></div>`,
+      <div class="row end" style="margin-top:16px">${ex ? '<button class="btn danger" id="a-del" style="margin-right:auto">Quitar</button>' : ''}<button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="a-ok">Guardar</button></div>`,
     (dlg) => {
+      const del = $('#a-del', dlg);
+      if (del) del.onclick = () => { S.absences = S.absences.filter((a) => a !== ex); persist(); closeDialog(); route(); toastUndo('Ausencia quitada', () => { S.absences.push(ex); persist(); route(); }); };
       const sync = () => { $('#a-vw', dlg).hidden = $('#a-t', dlg).value !== 'Vacaciones'; $('#a-hw', dlg).hidden = $('#a-k', dlg).value !== 'part'; };
       $('#a-t', dlg).onchange = sync; $('#a-k', dlg).onchange = sync; sync();
       $('#a-ok', dlg).onclick = () => {
         const type = $('#a-t', dlg).value, from = $('#a-f', dlg).value, to = $('#a-u', dlg).value || from;
         const part = $('#a-k', dlg).value === 'part';
         const hours = part ? Math.max(0, parseFloat($('#a-h', dlg).value) || 0) : null;
+        if (to < from) { toast('«Hasta» no puede ser anterior a «Desde»'); return; }
+        if (ex) S.absences = S.absences.filter((a) => a !== ex);
         let n = 0;
         for (let d = from; d <= to; d = addDays(d, 1)) {
           if (!isWeekday(d) && from !== to) continue;
@@ -747,7 +754,7 @@
           n++;
           if (n > 400) break;
         }
-        persist(); closeDialog(); route(); toast(n + ' día' + (n === 1 ? '' : 's') + ' de ' + type.toLowerCase());
+        persist(); closeDialog(); route(); toast(ex ? 'Ausencia actualizada' : n + ' día' + (n === 1 ? '' : 's') + ' de ' + type.toLowerCase());
       };
     });
   }
@@ -1020,7 +1027,7 @@
     const dots = Array.from({ length: Math.max(vt, Math.ceil(vu.n)) }, (_, i) => `<i class="${i < vu.n ? 'u' : ''}"></i>`).join('');
     const groupHtml = [...groups.entries()].map(([t, g]) => `
       <div class="card pad"><div class="row between"><h2>${esc(t)}</h2><span class="small muted">${g.length} día${g.length === 1 ? '' : 's'}${absType(t).subtract ? ' · resta de la bolsa' : ''}</span></div>
-        <div class="list">${g.map((a) => `<div class="entry"><span class="t">${DIAS3[dow(a.date)]} ${shortDate(a.date)} ${a.date.slice(0, 4)}</span><div style="min-width:0"><div class="sub" style="color:var(--ink)">${esc(a.note || '')}${a.type === 'Vacaciones' && a.vacYear && a.vacYear !== +a.date.slice(0, 4) ? 'Vacaciones de ' + a.vacYear : ''}</div></div><span class="small muted">${a.hours == null ? 'Día completo' : fh(a.hours)}</span><div class="acts"><button class="btn ghost icon" data-act="del-abs" data-id="${a.id}" aria-label="Quitar">${ICON.del}</button></div></div>`).join('')}</div></div>`).join('');
+        <div class="list">${g.map((a) => `<div class="entry"><span class="t">${DIAS3[dow(a.date)]} ${shortDate(a.date)} ${a.date.slice(0, 4)}</span><div style="min-width:0"><div class="sub" style="color:var(--ink)">${esc(a.note || '')}${a.type === 'Vacaciones' && a.vacYear && a.vacYear !== +a.date.slice(0, 4) ? 'Vacaciones de ' + a.vacYear : ''}</div></div><span class="small muted">${a.hours == null ? 'Día completo' : fh(a.hours)}</span><div class="acts"><button class="btn ghost icon" data-act="edit-abs" data-id="${a.id}" aria-label="Editar">${ICON.edit}</button><button class="btn ghost icon" data-act="del-abs" data-id="${a.id}" aria-label="Quitar">${ICON.del}</button></div></div>`).join('')}</div></div>`).join('');
     return `
       <div class="head"><div><p class="eyebrow">Festivos, vacaciones y bajas</p><h1>Ausencias ${y}</h1></div>
         <div class="row"><select class="input" style="width:auto" data-act="abs-year" aria-label="Año">${[...new Set([...years, y + 1])].sort().reverse().map((v) => `<option ${v === y ? 'selected' : ''}>${v}</option>`).join('')}</select><button class="btn primary" data-act="absence-y" data-y="${y}">Añadir ausencia</button></div></div>
@@ -1292,6 +1299,7 @@
         toastUndo('Ausencia quitada', () => { S.absences.push(a); persist(); rerender(); });
       },
       absence() { absenceDialog(date); },
+      'edit-abs'() { const a = S.absences.find((x) => x.id === id); if (a) absenceDialog(a.date, a); },
       'absence-y'() { const y = b.getAttribute('data-y'); absenceDialog(String(y) === String(new Date().getFullYear()) ? todayISO() : y + '-01-01'); },
       'copy-day'() {
         const from = b.getAttribute('data-from');
