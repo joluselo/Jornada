@@ -911,7 +911,7 @@
       const missing = !x.has && isWeekday(x.date) && x.date < todayISO();
       return `<a class="wrow" href="#/hoy?d=${x.date}" style="color:inherit;text-decoration:none">
         <span><strong>${DIAS3[d.getDay()]} ${d.getDate()}</strong>${x.date === todayISO() ? ' <span class="xs muted">hoy</span>' : ''}</span>
-        <span>${x.fullAbs && !x.worked ? `<span class="small neg">${esc(abs)}</span>` : `<span class="stack">${segs}</span>${abs ? `<span class="xs neg">${esc(abs)}</span>` : ''}`}${missing ? '<span class="xs neg">Sin registrar</span>' : ''}</span>
+        <span>${x.fullAbs && !x.worked ? `<span class="small neg ell">${esc(abs)}</span>` : `<span class="stack">${segs}</span>${abs ? `<span class="xs neg ell">${esc(abs)}</span>` : ''}`}${missing ? '<span class="xs neg">Sin registrar</span>' : ''}</span>
         <span class="num" style="text-align:right">${x.worked ? fh(x.worked) : '—'} <span class="${signCls(x.bolsa)}">${x.has ? sg(x.bolsa) : ''}</span></span></a>`;
     }).join('');
     const projList = [...byProj.entries()].sort((a, b) => b[1].h - a[1].h);
@@ -919,7 +919,7 @@
     const projHtml = projList.map(([n, q]) => `<div style="display:flex;flex-direction:column;gap:6px">
         <div class="row between"><span style="display:flex;gap:8px;align-items:center;font-weight:600"><span class="dot" style="background:${colorOf(n)}"></span>${esc(n)}</span><span class="num">${fh(q.h)}</span></div>
         <div class="hbar"><i style="width:${(q.h / top) * 100}%;background:${colorOf(n)}"></i></div>
-        <span class="xs muted">${[...q.tasks.entries()].sort((a, b) => b[1] - a[1]).map(([t, h]) => esc(t) + ' ' + fnum(h, 2)).join(' · ')}</span></div>`).join('') || '<div class="empty">Sin horas esta semana.</div>';
+        <span class="xs muted ell">${[...q.tasks.entries()].sort((a, b) => b[1] - a[1]).map(([t, h]) => esc(t) + ' ' + fnum(h, 2)).join(' · ')}</span></div>`).join('') || '<div class="empty">Sin horas esta semana.</div>';
     const y = +mon.slice(0, 4);
     const vu = vacUsed(y), vt = vacTotal(y);
     const dots = Array.from({ length: Math.max(vt, Math.ceil(vu.n)) }, (_, i) => `<i class="${i < vu.n ? 'u' : ''}"></i>`).join('');
@@ -990,9 +990,9 @@
           <select class="input" style="width:auto" data-act="proj-year" aria-label="Año"><option value="todos">Todos los años</option>${years.slice().reverse().map((y) => `<option ${String(y) === yr ? 'selected' : ''}>${y}</option>`).join('')}</select>
           <label class="switch small"><input type="checkbox" data-act="proj-arch" ${showArch ? 'checked' : ''}> Mostrar archivados</label>
         </div>
-        <div class="scroll"><table class="tbl">
-          <thead><tr>${sh('nombre', 'Proyecto')}${sh('horas', 'Horas', 'r')}<th class="r hide-m">Días</th><th class="r hide-m">Desde</th>${sh('ultimo', 'Último', 'r')}</tr></thead>
-          <tbody>${list.map((a) => `<tr class="click" data-go="#/proyectos?n=${encodeURIComponent(a.name)}" tabindex="0"><td><span style="display:inline-flex;gap:8px;align-items:center"><span class="dot" style="background:${colorOf(a.name)}"></span>${esc(a.name)}${S.projects[a.name] && S.projects[a.name].archived ? ' <span class="xs muted">archivado</span>' : ''}</span></td><td class="r num">${fnum(a.h, 1)}</td><td class="r num hide-m">${a.days.size}</td><td class="r hide-m">${a.first && a.first !== '9999' ? shortDate(a.first) + ' ' + a.first.slice(2, 4) : '—'}</td><td class="r">${a.last ? shortDate(a.last) + ' ' + a.last.slice(2, 4) : '—'}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Sin proyectos.</td></tr>'}</tbody>
+        <div class="scroll"><table class="tbl cards cards-proj">
+          <thead><tr>${sh('nombre', 'Proyecto')}${sh('horas', 'Horas', 'r w80')}<th class="r hide-m w60">Días</th><th class="r hide-m w100">Desde</th>${sh('ultimo', 'Último', 'r w100')}</tr></thead>
+          <tbody>${list.map((a) => `<tr class="click" data-go="#/proyectos?n=${encodeURIComponent(a.name)}" tabindex="0"><td><span style="display:inline-flex;gap:8px;align-items:center"><span class="dot" style="background:${colorOf(a.name)}"></span>${esc(a.name)}${S.projects[a.name] && S.projects[a.name].archived ? ' <span class="xs muted">archivado</span>' : ''}</span></td><td class="r num" data-l="Horas">${fnum(a.h, 1)}</td><td class="r num hide-m">${a.days.size}</td><td class="r hide-m">${a.first && a.first !== '9999' ? shortDate(a.first) + ' ' + a.first.slice(2, 4) : '—'}</td><td class="r" data-l="Último">${a.last ? shortDate(a.last) + ' ' + a.last.slice(2, 4) : '—'}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Sin proyectos.</td></tr>'}</tbody>
         </table></div>
       </div>`;
   }
@@ -1020,8 +1020,8 @@
         <div class="card pad"><h2>Por mes</h2>${ml.map(([m, h]) => `<div class="row" style="gap:12px"><span class="small" style="width:84px">${cap(MESES[+m.slice(5) - 1].slice(0, 3))} ${m.slice(0, 4)}</span><div class="hbar" style="flex:1"><i style="width:${(h / mmax) * 100}%;background:${colorOf(name)}"></i></div><span class="num small" style="width:60px;text-align:right">${fh(h, 1)}</span></div>`).join('') || '<div class="empty">Sin horas.</div>'}</div>
       </div>
       <div class="card pad"><div class="row between"><h2>Registros</h2><span class="small muted">${es.length}${es.length > 200 ? ' · se muestran los 200 últimos' : ''}</span></div>
-        <div class="scroll"><table class="tbl"><thead><tr><th>Fecha</th><th>Horario</th><th>Tarea</th><th class="hide-m">Notas</th><th class="r">Horas</th></tr></thead>
-        <tbody>${es.slice(0, 200).map((e) => `<tr class="click" data-go="#/hoy?d=${e.date}" tabindex="0"><td>${shortDate(e.date)} ${e.date.slice(0, 4)}</td><td class="num">${hm(e.start)}–${hm(e.end)}</td><td>${esc(e.task || '')}</td><td class="hide-m muted">${esc(e.notes || '')}</td><td class="r num">${fnum(entryHours(e), 2)}</td></tr>`).join('')}</tbody></table></div></div>`;
+        <div class="scroll"><table class="tbl cards cards-rec"><thead><tr><th class="w120">Fecha</th><th class="w100">Horario</th><th>Tarea</th><th>Notas</th><th class="r w60">Horas</th></tr></thead>
+        <tbody>${es.slice(0, 200).map((e) => `<tr class="click" data-go="#/hoy?d=${e.date}" tabindex="0"><td>${shortDate(e.date)} ${e.date.slice(0, 4)}</td><td class="num">${hm(e.start)}–${hm(e.end)}</td><td>${esc(e.task || '')}</td><td class="muted notes${e.notes ? '' : ' empty-cell'}">${esc(e.notes || '')}</td><td class="r num">${fnum(entryHours(e), 2)}</td></tr>`).join('')}</tbody></table></div></div>`;
   }
 
   // ───────────────────────── Vista: Ausencias ─────────────────────────
@@ -1102,7 +1102,7 @@
     const bmax = Math.max(daily ? 2 : 10, ...bl.map((b) => Math.abs(b.bolsa)));
     const bcols = bl.map((b) => `<div class="col" title="${esc(b.long)}: ${b.has ? sg(b.bolsa, 1) : 'sin datos'}"><div class="half top">${b.bolsa > 0.05 ? `${many ? '' : `<span class="num">+${fnum(b.bolsa, 1)}</span>`}<div class="b pb" style="height:${(b.bolsa / bmax) * 80}%"></div>` : ''}</div><div class="half bot">${b.bolsa < -0.05 ? `<div class="b nb" style="height:${(-b.bolsa / bmax) * 80}%"></div>${many ? '' : `<span class="num">−${fnum(-b.bolsa, 1)}</span>`}` : ''}</div><span class="lab xs muted"${many ? ' style="font-size:10px"' : ''}>${many && +b.label % 5 !== 0 && b.label !== '1' ? '&nbsp;' : esc(b.label)}</span></div>`).join('');
     const pt = pl.length ? pl[0][1] : 1, tt = tl.length ? tl[0][1] : 1;
-    const bar = (n, h, top, color) => `<div style="display:flex;flex-direction:column;gap:6px"><div class="row between" style="flex-wrap:nowrap"><span style="display:flex;gap:8px;align-items:center;min-width:0"><span class="dot" style="background:${color}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(n)}</span></span><span class="num small" style="white-space:nowrap">${fh(h, 1)} · ${Math.round((h / total) * 100)} %</span></div><div class="hbar"><i style="width:${(h / top) * 100}%;background:${color}"></i></div></div>`;
+    const bar = (n, h, top, color) => `<div style="display:flex;flex-direction:column;gap:6px"><div class="row between" style="flex-wrap:nowrap"><span style="display:flex;gap:8px;align-items:center;min-width:0"><span class="dot" style="background:${color}"></span><span class="ell">${esc(n)}</span></span><span class="num small" style="white-space:nowrap">${fh(h, 1)} · ${Math.round((h / total) * 100)} %</span></div><div class="hbar"><i style="width:${(h / top) * 100}%;background:${color}"></i></div></div>`;
     const years = index().years.filter((y) => S.entries.some((e) => e.date.startsWith(String(y))));
     const cmp = years.map((yy) => { const s = yearStats(yy); return `<tr class="click" data-go="${link('año', yy + '-01-01')}" tabindex="0"><td>${yy}</td><td class="r num">${fnum(s.worked, 1)}</td><td class="r num">${s.days}</td><td class="r num">${s.days ? fnum(s.worked / s.days, 2) : '—'}</td><td class="r num ${signCls(s.bolsa)}">${sg(s.bolsa, 1)}</td><td class="r num">${fnum(vacUsed(yy).n, 1)} / ${vacTotal(yy)}</td></tr>`; }).join('');
     const wdRows = [1, 2, 3, 4, 5, 6, 0].filter((i) => wdn[i].size).map((i) => `<div class="row" style="gap:12px"><span class="small" style="width:40px">${DIAS3[i]}</span><div class="hbar" style="flex:1"><i style="width:${(wd[i] / wdn[i].size / 12) * 100}%;background:var(--moss)"></i></div><span class="num small" style="width:64px;text-align:right">${fh(wd[i] / wdn[i].size, 2)}</span></div>`).join('');
@@ -1134,7 +1134,7 @@
       </div>
       <div class="grid2">
         <div class="card pad"><h2>Media por día de la semana</h2>${wdRows || '<div class="empty">Sin datos.</div>'}<span class="xs muted">Horas medias en los días con registro. Barra completa = 12 h.</span></div>
-        <div class="card pad"><h2>Comparativa de años</h2><div class="scroll"><table class="tbl"><thead><tr><th>Año</th><th class="r">Horas</th><th class="r">Días</th><th class="r">Media</th><th class="r">Bolsa</th><th class="r">Vacac.</th></tr></thead><tbody>${cmp}</tbody></table></div></div>
+        <div class="card pad"><h2>Comparativa de años</h2><div class="scroll"><table class="tbl auto"><thead><tr><th class="w60">Año</th><th class="r">Horas</th><th class="r">Días</th><th class="r">Media</th><th class="r">Bolsa</th><th class="r">Vacac.</th></tr></thead><tbody>${cmp}</tbody></table></div></div>
       </div>
       <p class="small muted">No cuentan festivos, vacaciones ni bajas. La bolsa de periodos pasados se calcula con las reglas actuales de Ajustes.</p>`;
   }
@@ -1157,8 +1157,8 @@
     return `<div class="card pad"><div class="row between"><h2>Tipos de tarea</h2><span class="small muted">${act.length} activos${ar.length ? ' · ' + ar.length + ' archivados' : ''}</span></div>
       <span class="small muted">Son los que aparecen al imputar. Al <strong>renombrar</strong> uno, el cambio se aplica a todos tus registros. Al <strong>quitar</strong> uno que ya se ha usado, eliges entre archivarlo (deja de proponerse, pero el histórico lo conserva) o pasar sus registros a otro tipo. No se pierde ninguna hora.</span>
       <div class="row"><input class="input" id="newtask" placeholder="Nuevo tipo de tarea" style="max-width:320px"><button class="btn" data-act="task-add">Añadir</button></div>
-      <div class="scroll" style="max-height:440px;overflow-y:auto"><table class="tbl compact"><thead><tr><th>Tipo</th><th class="r">Registros</th><th class="r"></th></tr></thead><tbody>${act.map((t) => row(t, false)).join('')}</tbody></table></div>
-      ${ar.length ? `<details><summary class="small" style="cursor:pointer;min-height:32px">Archivados (${ar.length})</summary><table class="tbl compact"><tbody>${ar.map((t) => row(t, true)).join('')}</tbody></table></details>` : ''}
+      <div class="scroll" style="max-height:440px;overflow-y:auto"><table class="tbl compact"><thead><tr><th>Tipo</th><th class="r w80">Usos</th><th class="r w100"></th></tr></thead><tbody>${act.map((t) => row(t, false)).join('')}</tbody></table></div>
+      ${ar.length ? `<details><summary class="small" style="cursor:pointer;min-height:32px">Archivados (${ar.length})</summary><table class="tbl compact"><colgroup><col><col class="w80"><col class="w100"></colgroup><tbody>${ar.map((t) => row(t, true)).join('')}</tbody></table></details>` : ''}
     </div>`;
   }
   function renameTask(old, nn) {
@@ -1256,12 +1256,22 @@
     const focusId = document.activeElement && document.activeElement.id;
     $('#app').innerHTML = frame(active, v(p));
     document.title = (NAV.find((n) => n[0] === active) || NAV[0])[1] + ' · Jornada';
-    updateFileBadge(); updateDriveBadge();
+    updateFileBadge(); updateDriveBadge(); markTruncated();
     if (route.keepScroll) { window.scrollTo(0, scrollY); route.keepScroll = false; if (focusId && document.getElementById(focusId)) document.getElementById(focusId).focus(); }
+  }
+  // Texto recortado con «…»: el título muestra el texto completo; un toque lo despliega
+  const TRUNC = '.tbl td, .tbl th, .ell, .entry .sub, .entry .p span, .grid>.card>span.small, .chip';
+  function markTruncated() {
+    requestAnimationFrame(() => document.querySelectorAll(TRUNC).forEach((el) => {
+      if (el.scrollWidth > el.clientWidth + 1) { if (!el.title) el.title = el.textContent.trim(); el.classList.add('trunc'); }
+      else el.classList.remove('trunc');
+    }));
   }
   function rerender() { route.keepScroll = true; route(); }
 
   function onClick(ev) {
+    const tr = ev.target.closest('.entry .sub.trunc, .ell.trunc, .entry .sub.open, .ell.open');
+    if (tr && !ev.target.closest('[data-go],a,button')) { tr.classList.toggle('open'); return; }
     const g = ev.target.closest('[data-go]');
     if (g) { ev.preventDefault(); go(g.getAttribute('data-go')); return; }
     const b = ev.target.closest('[data-act]');
@@ -1702,7 +1712,7 @@
     try { list = await listBackups(); } catch (e) { toast(e.message); return; }
     openDialog(`<h2>Copias en Google Drive</h2>
       <p class="small muted">Se guarda una copia al día. Se conservan las de los últimos 30 días y la primera de cada mes.</p>
-      ${list.length ? `<div class="scroll" style="max-height:360px;overflow-y:auto"><table class="tbl compact"><tbody>${list.map((b) => `<tr><td>${DIAS3[dow(b.day)]} ${shortDate(b.day)} ${b.day.slice(0, 4)}</td><td class="r small muted">${Math.round(b.size / 1024)} KB</td><td class="r"><button class="btn sm" data-restore="${b.id}" data-day="${b.day}">Restaurar</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Aún no hay copias.</div>'}
+      ${list.length ? `<div class="scroll" style="max-height:360px;overflow-y:auto"><table class="tbl compact"><colgroup><col><col class="w80"><col style="width:120px"></colgroup><tbody>${list.map((b) => `<tr><td>${DIAS3[dow(b.day)]} ${shortDate(b.day)} ${b.day.slice(0, 4)}</td><td class="r small muted">${Math.round(b.size / 1024)} KB</td><td class="r"><button class="btn sm" data-restore="${b.id}" data-day="${b.day}">Restaurar</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Aún no hay copias.</div>'}
       <div class="row end" style="margin-top:16px"><button class="btn ghost" data-close>Cerrar</button></div>`,
     (dlg) => {
       dlg.querySelectorAll('[data-restore]').forEach((btn) => {
@@ -1762,6 +1772,7 @@
     document.addEventListener('input', onInput);
     document.addEventListener('change', onChange);
     document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', () => { clearTimeout(markTruncated.t); markTruncated.t = setTimeout(markTruncated, 200); });
     window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
     window.addEventListener('storage', (e) => { if (e.key === KEY) { S = load(); IDX = null; resetBaseline(); rerender(); } });
     if (hasFS) {

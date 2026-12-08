@@ -102,7 +102,7 @@ textarea.input{min-height:64px;resize:vertical}
 .entry .t{font-size:14px;color:var(--stone)}
 .entry .p{font-weight:600;display:flex;align-items:center;gap:8px;min-width:0}
 .entry .p span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.entry .sub{font-size:13px;color:var(--stone);overflow:hidden;text-overflow:ellipsis}
+.entry .sub{font-size:13px;color:var(--stone)}
 .entry .h{font-family:var(--serif);font-weight:600;font-size:18px}
 .entry.abs .p{color:var(--clay)}
 .acts{display:flex;gap:2px}
@@ -116,6 +116,7 @@ textarea.input{min-height:64px;resize:vertical}
 /* Week detail */
 .wrow{display:grid;grid-template-columns:120px 1fr 120px;gap:16px;align-items:center;padding:10px 0;border-top:1px solid var(--soft)}
 .wrow:first-of-type{border-top:0}
+.wrow>span{min-width:0}
 .stack{display:flex;height:26px;border-radius:6px;background:var(--soft);overflow:hidden}
 .stack i{height:100%;display:block}
 .hbar{height:8px;border-radius:4px;background:var(--soft);overflow:hidden}
@@ -148,7 +149,15 @@ textarea.input{min-height:64px;resize:vertical}
 .scroll{overflow-x:auto}
 /* fechas, horas y cifras nunca se parten en dos líneas */
 .entry .t,.entry .h,.entry>.small,.wrow>span:first-child,.wrow>span:last-child,.tbl td.r,.tbl th,.tbl td:first-child,.lab,.chip,.wd,.btn,.stat .big,.eyebrow,.upper,.num{white-space:nowrap}
-.tbl td.wrap{white-space:normal}
+.tbl{table-layout:fixed}
+.tbl.auto{table-layout:auto}
+.tbl.auto td,.tbl.auto th{overflow:visible}
+.tbl td,.tbl th{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.w60{width:64px}.w80{width:84px}.w100{width:108px}.w120{width:128px}
+.ell,.entry .sub,.grid>.card>span.small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:100%}
+.ell{display:block}
+.ell.open,.entry .sub.open{white-space:normal}
+.trunc{cursor:help}
 .tbl.compact td{padding:2px 10px;vertical-align:middle}
 .tbl.compact .btn.icon{width:36px;min-height:36px}
 .tbl thead th{position:sticky;top:0;background:var(--surface)}
@@ -179,6 +188,26 @@ dialog h2{margin-bottom:14px}
   .grid2{grid-template-columns:1fr}
   .timer .clock{font-size:40px}
   .hide-m{display:none!important}
+  /* Tablas como tarjetas en el móvil: sin recortes, cada dato en su línea */
+  .tbl.cards{table-layout:auto}
+  .tbl.cards thead{display:none}
+  .tbl.cards tbody,.tbl.cards tr{display:block}
+  .tbl.cards tr{display:flex;flex-wrap:wrap;gap:2px 14px;padding:10px 0;border-bottom:1px solid var(--soft)}
+  .tbl.cards td{display:block;border:0;padding:0;white-space:normal;overflow:visible;text-align:left!important}
+  .tbl.cards td[data-l]::before{content:attr(data-l) ' ';color:var(--stone);font-size:12px}
+  .cards-proj td:first-child{flex:1 0 100%;font-weight:600}
+  .cards-proj td:not(:first-child){font-size:13px}
+  .cards-rec td:nth-child(1),.cards-rec td:nth-child(2){font-size:13px;color:var(--stone)}
+  .cards-rec td:nth-child(5){margin-left:auto;font-weight:600}
+  .cards-rec td:nth-child(3){order:5;flex:1 0 100%}
+  .cards-rec td.notes{order:6;flex:1 0 100%;font-size:13px}
+  .cards-rec td.empty-cell{display:none}
+  .entry .sub,.grid>.card>span.small,.ell,.tbl.compact td:first-child{white-space:normal}
+  .ell{overflow:visible}
+  .tbl.compact .w100{width:96px}
+  .tbl.compact .w80{width:56px}
+  .wrow{grid-template-columns:64px 1fr auto}
+  .wrow>span:last-child{display:flex;flex-direction:column;align-items:flex-end;line-height:1.3}
   .week{flex-wrap:nowrap;gap:4px}
   .wd{width:auto;flex:1;min-width:0}
   .week{flex:1;min-width:0}
