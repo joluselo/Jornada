@@ -56,7 +56,7 @@
         horario: { m1: '09:00', m2: '14:00', t1: '15:30', t2: '18:30' },
         absTypes: DEFAULT_ABS.map((x) => Object.assign({}, x)),
         tasks: DEFAULT_TASKS.slice(), tasksArchived: [],
-        round: 15,
+        round: 15, timerMax: 6,
         autosave: true
       },
       entries: [], absences: [], projects: {}, running: null
@@ -755,13 +755,60 @@
   function startTimer(project, task, notes) {
     if (!project) { toast('Elige un proyecto'); return; }
     const now = new Date();
+    try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { /* nada */ }
     S.running = { project, task: task || '', notes: notes || '', startTs: now.toISOString(), date: iso(now), start: roundH(now.getHours() + now.getMinutes() / 60) };
     persist(); route();
   }
-  function stopTimer() {
-    const r = S.running; if (!r) return;
+  /* Cronómetro olvidado: si sigue en marcha desde otro día, pasada la hora de salida
+     o más de «timerMax» horas seguidas, pregunta a qué hora terminaste en vez de guardar todo. */
+  function timerStale() {
+    const r = S.running; if (!r) return null;
+    const now = new Date(); const nh = now.getHours() + now.getMinutes() / 60;
+    const h = (Date.now() - new Date(r.startTs).getTime()) / 36e5;
+    if (r.snoozeUntil && Date.now() < r.snoozeUntil && r.date === iso(now)) return null;
+    if (r.date !== iso(now)) return 'otro día';
+    if (h > (S.settings.timerMax || 6)) return 'más de ' + fnum(S.settings.timerMax || 6, 1) + ' h seguidas';
+    const exit = toH(S.settings.horario.t2);
+    if (r.start < exit && nh > exit + 0.5) return 'pasada tu hora de salida (' + S.settings.horario.t2 + ')';
+    return null;
+  }
+  function suggestedEnd(r) {
+    const h = S.settings.horario;
+    let end = r.start < toH(h.m2) - 0.01 ? toH(h.m2) : toH(h.t2);
+    if (end <= r.start) end = Math.min(r.start + 1, 23.75);
     const now = new Date();
-    let end = iso(now) === r.date ? roundH(now.getHours() + now.getMinutes() / 60) : 23.99;
+    if (r.date === iso(now)) end = Math.min(end, roundH(now.getHours() + now.getMinutes() / 60));
+    return Math.max(roundH(end), r.start + 0.25);
+  }
+  function staleDialog(reason) {
+    const r = S.running; if (!r || $('#dlg').open) return;
+    const sameDay = r.date === todayISO();
+    notify('El cronómetro sigue en marcha', r.project + ' desde las ' + hm(r.start) + '. ¿A qué hora terminaste?');
+    openDialog(`<h2>¿A qué hora terminaste?</h2>
+      <p>El cronómetro de <strong>${esc(r.project)}</strong>${r.task ? ' · ' + esc(r.task) : ''} sigue en marcha desde las ${hm(r.start)}${sameDay ? '' : ' del ' + DIAS[dow(r.date)] + ' ' + shortDate(r.date)} (${esc(reason)}). Para no apuntar horas de más, indica cuándo paraste.</p>
+      <div class="field" style="max-width:200px"><label for="st-e">Terminé a las</label><input class="input num" type="time" step="900" id="st-e" value="${hm2(suggestedEnd(r))}"></div>
+      <p class="small neg" id="st-err" hidden></p>
+      <div class="row end" style="margin-top:16px"><button class="btn ghost" id="st-x">Descartar</button>${sameDay ? '<button class="btn" id="st-go">Sigo trabajando</button>' : ''}<button class="btn primary" id="st-ok">Guardar</button></div>`,
+    (dlg) => {
+      $('#st-ok', dlg).onclick = () => {
+        const e = roundH(toH($('#st-e', dlg).value));
+        if (!(e > r.start)) { const er = $('#st-err', dlg); er.textContent = 'Debe ser posterior a las ' + hm(r.start) + '.'; er.hidden = false; return; }
+        closeDialog(); stopTimer(e);
+      };
+      const go = $('#st-go', dlg);
+      if (go) go.onclick = () => { S.running.snoozeUntil = Date.now() + 36e5; persist(); closeDialog(); toast('De acuerdo. Te volveré a preguntar dentro de una hora.'); };
+      $('#st-x', dlg).onclick = () => { if (confirm('¿Descartar el cronómetro sin guardar ninguna hora?')) { S.running = null; persist(); closeDialog(); rerender(); } };
+    });
+  }
+  function checkStale() { const why = timerStale(); if (why) staleDialog(why); }
+  function notify(title, body) {
+    try { if ('Notification' in window && Notification.permission === 'granted' && document.visibilityState === 'hidden') new Notification(title, { body, icon: 'icon.svg', tag: 'jornada-timer' }); } catch (e) { /* sin notificaciones */ }
+  }
+  function stopTimer(forcedEnd) {
+    const r = S.running; if (!r) return;
+    if (forcedEnd == null) { const why = timerStale(); if (why || (Date.now() - new Date(r.startTs).getTime()) / 36e5 > (S.settings.timerMax || 6)) { staleDialog(why || 'mucho tiempo seguido'); return; } }
+    const now = new Date();
+    let end = forcedEnd != null ? forcedEnd : iso(now) === r.date ? roundH(now.getHours() + now.getMinutes() / 60) : 23.75;
     if (end <= r.start) end = r.start + (S.settings.round || 15) / 60;
     S.entries.push({ id: uid(), date: r.date, start: round2(r.start), end: round2(end), project: r.project, task: r.task, notes: r.notes });
     S.running = null;
@@ -1087,6 +1134,8 @@
             <div class="field"><label for="h-t2">a</label><input class="input num" type="time" id="h-t2" data-h="t2" value="${s.horario.t2}"></div>
           </div>
           <span class="xs muted">Las horas se registran en múltiplos de 15 minutos (9:00, 9:15, 9:30…), también con el cronómetro.</span>
+          <div class="field" style="max-width:320px"><label for="tmax">Preguntar si el cronómetro lleva más de</label><select class="input" id="tmax" data-act="timer-max">${[3, 4, 5, 6, 8, 10].map((m) => `<option value="${m}" ${(s.timerMax || 6) === m ? 'selected' : ''}>${m} h seguidas</option>`).join('')}</select></div>
+          <span class="xs muted">También pregunta si sigue en marcha media hora después de tu hora de salida o desde otro día.</span>
         </div>
         <div class="card pad"><h2>Vacaciones al año</h2><span class="small muted">Días laborables. Los no disfrutados pueden pasar a enero del año siguiente como «Vacaciones ${new Date().getFullYear()}».</span>
           <div class="stepper"><button class="btn icon" data-act="vac" data-d="-1" aria-label="Un día menos">−</button><output class="num">${s.vacDays} días</output><button class="btn icon" data-act="vac" data-d="1" aria-label="Un día más">+</button></div>
@@ -1272,6 +1321,7 @@
     else if (act === 'proj-color') { const n = el.getAttribute('data-n'); S.projects[n] = Object.assign({}, S.projects[n] || {}, { color: el.value }); persist(); rerender(); }
     else if (act === 'abs-year') go('#/ausencias?y=' + el.value);
     else if (act === 'abs-sub') { S.settings.absTypes[+el.getAttribute('data-i')].subtract = el.checked; persist(); rerender(); }
+    else if (act === 'timer-max') { S.settings.timerMax = +el.value; persist(); }
     else if (act === 'autosave') { S.settings.autosave = el.checked; persist(); }
   }
   function onKey(ev) {
@@ -1296,7 +1346,10 @@
     setInterval(() => {
       const c = $('#clock');
       if (c && S.running) c.textContent = dur((Date.now() - new Date(S.running.startTs).getTime()) / 36e5);
+      checkStale();
     }, 15000);
+    checkStale();
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkStale(); });
     // Al cerrar o cambiar de app: guarda el borrador y vuelca al archivo lo pendiente
     const flush = () => { saveDraft(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* nada */ } flushFile(); };
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });

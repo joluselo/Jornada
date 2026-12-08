@@ -1,5 +1,5 @@
 /* Cache sencilla para usar la app sin conexión */
-const CACHE = 'jornada-v3';
+const CACHE = 'jornada-v4';
 const FILES = ['./', './index.html', './styles.css', './app.js', './xlsx.js', './icon.svg', './manifest.webmanifest'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))); self.clients.claim(); });
