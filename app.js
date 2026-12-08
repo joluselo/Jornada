@@ -357,6 +357,14 @@
       } catch (e) { /* se queda como «sin guardar» */ }
     }, 800);
   }
+  async function flushFile() {
+    clearTimeout(autosaveTimer);
+    if (!fileHandle || !S.settings.autosave || !dirty) return;
+    try {
+      if (fileHandle.queryPermission && (await fileHandle.queryPermission({ mode: 'readwrite' })) !== 'granted') return;
+      await writeTo(fileHandle); dirty = false; updateFileBadge();
+    } catch (e) { /* queda en el navegador */ }
+  }
   function updateFileBadge() {
     const t = (fileName ? esc(fileName) : 'Sin archivo') + (dirty ? ' · <span class="neg">sin guardar</span>' : fileName ? ' · guardado' : '');
     document.querySelectorAll('[data-filebadge]').forEach((el) => { el.innerHTML = t; });
@@ -545,6 +553,10 @@
 
   // ───────────────────────── Vista: Hoy ─────────────────────────
   let form = null; // estado del formulario de imputación
+  const DRAFT = 'jornada.borrador.v1';
+  function saveDraft() { try { if (form) localStorage.setItem(DRAFT, JSON.stringify(form)); } catch (e) { /* lleno */ } }
+  function loadDraft() { try { return JSON.parse(localStorage.getItem(DRAFT) || 'null'); } catch (e) { return null; } }
+  function clearDraft() { try { localStorage.removeItem(DRAFT); } catch (e) { /* nada */ } }
   function suggestTimes(date) {
     const h = S.settings.horario;
     const x = day(date);
@@ -568,6 +580,7 @@
 
   function viewHoy(p) {
     const date = p.get('d') || todayISO();
+    if (!form) { const d = loadDraft(); if (d && d.date === date) form = d; }
     if (!form || form.date !== date) resetForm(date, form ? { project: form.project, task: form.task } : null);
     const x = day(date);
     const mon = monday(date);
@@ -1086,7 +1099,7 @@
       </div>
       <div class="grid2">
         <div class="card pad"><h2>Archivo</h2>
-          <span class="small muted">Todo (registros, ausencias, proyectos y ajustes) se guarda en este navegador y, además, en el archivo .json que elijas. Úsalo como copia de seguridad o para pasar los datos a otro equipo.</span>
+          <span class="small muted">Cada cambio se guarda al instante en este navegador, también el cronómetro en marcha y lo que estés escribiendo, así que nada se pierde si cierras la app. Además puedes guardarlo todo (registros, ausencias, proyectos y ajustes) en el archivo .json que elijas. Úsalo como copia de seguridad o para pasar los datos a otro equipo.</span>
           <div class="note">Archivo actual: <strong data-filebadge></strong>${hasFS ? '' : '<br>Este navegador no permite escribir directamente en un archivo: «Guardar» descarga una copia.'}</div>
           <div class="row"><button class="btn" data-act="file-new">Nuevo</button><button class="btn" data-act="file-open">Abrir…</button><button class="btn primary" data-act="file-save">Guardar</button><button class="btn" data-act="file-saveas">Guardar como…</button><button class="btn" data-act="file-merge">Combinar…</button></div>
           <span class="xs muted"><strong>Abrir</strong> sustituye los datos actuales por los del archivo. <strong>Combinar</strong> añade los de otro archivo (por ejemplo, el del móvil) a los actuales, sin borrar nada y saltando los repetidos.</span>
@@ -1138,7 +1151,7 @@
         S.entries.push({ id: uid(), date, start: round2(s), end: round2(e), project: form.project.trim(), task: form.task.trim(), notes: form.notes.trim() });
         persist();
         const keep = { project: form.project.trim(), task: form.task.trim() };
-        form = null; resetForm(date, keep); rerender();
+        form = null; clearDraft(); resetForm(date, keep); rerender();
         toast('Añadido ' + fh(e - s) + (overl ? ' · se solapa con ' + hm(overl.start) + '–' + hm(overl.end) : ''));
       },
       start() { startTimer(form.project.trim(), form.task.trim(), form.notes.trim()); },
@@ -1233,7 +1246,7 @@
     const el = ev.target;
     const f = el.getAttribute('data-f');
     if (f && form) {
-      form[f] = el.value;
+      form[f] = el.value; saveDraft();
       if (f === 'start' || f === 'end') { const s = toH(form.start), e = toH(form.end); const d = $('#fdur'); if (d) d.textContent = e > s ? fh(e - s) : ''; }
       return;
     }
@@ -1284,6 +1297,12 @@
       const c = $('#clock');
       if (c && S.running) c.textContent = dur((Date.now() - new Date(S.running.startTs).getTime()) / 36e5);
     }, 15000);
+    // Al cerrar o cambiar de app: guarda el borrador y vuelca al archivo lo pendiente
+    const flush = () => { saveDraft(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* nada */ } flushFile(); };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
+    window.addEventListener('pagehide', flush);
+    // Pide al navegador que no borre los datos guardados por falta de espacio
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
   }
   // expuesto para pruebas
