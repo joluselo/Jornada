@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '15';
+  const APP_VERSION = '16';
   // ───────────────────────── Utilidades ─────────────────────────
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -68,7 +68,7 @@
         round: 15, timerMax: 6,
         autosave: true
       },
-      entries: [], absences: [], projects: {}, running: null
+      entries: [], absences: [], adjustments: [], projects: {}, running: null
     };
   }
   let S = load();
@@ -91,6 +91,8 @@
     if (!Array.isArray(out.settings.tasksArchived)) out.settings.tasksArchived = [];
     out.entries = Array.isArray(d.entries) ? d.entries : [];
     out.absences = Array.isArray(d.absences) ? d.absences : [];
+    out.adjustments = Array.isArray(d.adjustments) ? d.adjustments : [];
+    for (const t of DEFAULT_ABS) if (!out.settings.absTypes.some((x) => x.name === t.name)) out.settings.absTypes.push(Object.assign({}, t));
     out.projects = d.projects && typeof d.projects === 'object' ? d.projects : {};
     return out;
   }
@@ -107,9 +109,10 @@
   function index() {
     if (IDX) return IDX;
     const byDate = new Map();
-    const get = (d) => { let o = byDate.get(d); if (!o) { o = { entries: [], abs: [] }; byDate.set(d, o); } return o; };
+    const get = (d) => { let o = byDate.get(d); if (!o) { o = { entries: [], abs: [], adj: [] }; byDate.set(d, o); } return o; };
     for (const e of S.entries) get(e.date).entries.push(e);
     for (const a of S.absences) get(a.date).abs.push(a);
+    for (const j of S.adjustments || []) get(j.date).adj.push(j);
     for (const o of byDate.values()) o.entries.sort((a, b) => a.start - b.start);
     const years = new Set();
     for (const d of byDate.keys()) years.add(+d.slice(0, 4));
@@ -132,7 +135,7 @@
      Ausencia de día completo que no resta → esperadas 0. Ausencia parcial → resta sus horas de las esperadas.
      Ausencia marcada «resta de la bolsa» (p. ej. Asuntos propios) → no cambia las esperadas. */
   function day(date) {
-    const o = index().byDate.get(date) || { entries: [], abs: [] };
+    const o = index().byDate.get(date) || { entries: [], abs: [], adj: [] };
     const worked = o.entries.reduce((a, e) => a + entryHours(e), 0);
     let expected = isWeekday(date) ? jornadaFor(date) : 0;
     let fullAbs = false;
@@ -142,7 +145,8 @@
       if (a.hours == null) { expected = 0; fullAbs = true; } else expected = Math.max(0, expected - a.hours);
     }
     const has = o.entries.length > 0 || o.abs.length > 0;
-    return { date, entries: o.entries, abs: o.abs, worked, expected, has, fullAbs, bolsa: has ? worked - expected : 0 };
+    const adjH = o.adj.reduce((a, j) => a + (+j.hours || 0), 0);
+    return { date, entries: o.entries, abs: o.abs, adj: o.adj, adjH, worked, expected, has, fullAbs, bolsa: (has ? worked - expected : 0) + adjH };
   }
   function yearStats(y, until) {
     const end = until || (y === new Date().getFullYear() ? todayISO() : y + '-12-31');
@@ -153,8 +157,10 @@
     for (let d = y + '-01-01'; d <= end && d.slice(0, 4) === String(y); d = addDays(d, 1)) {
       const x = day(d);
       const m = +d.slice(5, 7) - 1;
+      if (x.adjH) { months[m].has = true; }
+      if (x.has || x.adjH) { bolsa += x.bolsa; months[m].bolsa += x.bolsa; }
       if (x.has) {
-        bolsa += x.bolsa; months[m].bolsa += x.bolsa; months[m].has = true;
+        months[m].has = true;
         worked += x.worked; months[m].worked += x.worked;
         if (x.worked > 0) days++;
         months[m].expected += x.expected;
@@ -318,6 +324,9 @@
       if (!a || !a.date || haveA.has(ka(a))) continue;
       S.absences.push(Object.assign({}, a, { id: uid() })); haveA.add(ka(a)); addA++;
     }
+    const kj = (j) => j.date + '|' + j.hours + '|' + (j.reason || '');
+    const haveJ = new Set((S.adjustments || []).map(kj));
+    for (const j of obj.adjustments || []) { if (!j || !j.date || haveJ.has(kj(j))) continue; S.adjustments.push(Object.assign({}, j, { id: uid() })); haveJ.add(kj(j)); addA++; }
     let addP = 0;
     for (const [n, meta] of Object.entries(obj.projects || {})) { if (!S.projects[n]) { S.projects[n] = meta; addP++; } }
     if (!S.running && obj.running) S.running = obj.running;
@@ -488,8 +497,9 @@
     const n = (x) => (x == null ? '' : String(round2(x)).replace('.', ','));
     for (let d = from; d <= to; d = addDays(d, 1)) {
       const x = day(d);
-      if (!x.has) continue;
+      if (!x.has && !x.adjH) continue;
       const lines = [];
+      for (const j of x.adj) lines.push([d, DIAS[dow(d)], '', '', '', 'Ajuste de bolsa', '', j.reason || '', '']);
       for (const a of x.abs) lines.push([d, DIAS[dow(d)], '', '', a.hours ? n(a.hours) : '', a.type === 'Vacaciones' ? 'Vacaciones ' + (a.vacYear || d.slice(0, 4)) : a.type + (a.note ? ' (' + a.note + ')' : ''), '', '', '']);
       for (const e of x.entries) lines.push([d, DIAS[dow(d)], n(e.start), n(e.end), n(entryHours(e)), e.project, e.task || '', e.notes || '', '']);
       lines[lines.length - 1][8] = n(x.bolsa);
@@ -660,7 +670,7 @@
       <div class="note row between" data-driveconnect hidden><span>Google Drive está desconectado en este dispositivo: conéctalo para traer los últimos cambios.</span><button class="btn sm moss" data-act="drive-connect">Conectar</button></div>
       <div class="grid">
         <div class="card"><span class="small muted">Registrado ${date === todayISO() ? 'hoy' : 'este día'}</span><span class="val num">${fh(x.worked)} <small>de ${fh(x.expected)}</small></span><div class="bar"><i style="width:${prog}%"></i></div></div>
-        <div class="card"><span class="small muted">Bolsa del día</span><span class="val num ${signCls(x.bolsa)}">${x.has ? sg(x.bolsa) : '—'}</span><span class="small muted">${x.fullAbs ? 'Ausencia: no resta' : !isWeekday(date) ? 'Fin de semana: todo suma' : 'Trabajado − jornada de ' + fh(jornadaFor(date))}</span></div>
+        <div class="card"><span class="small muted">Bolsa del día</span><span class="val num ${signCls(x.bolsa)}">${x.has || x.adjH ? sg(x.bolsa) : '—'}</span><span class="small muted">${x.fullAbs ? 'Ausencia: no resta' : !isWeekday(date) ? 'Fin de semana: todo suma' : 'Trabajado − jornada de ' + fh(jornadaFor(date))}</span></div>
         ${timerCard}
       </div>
 
@@ -688,7 +698,7 @@
         <div class="row between"><h2>El día</h2><span class="small muted">${x.entries.length} registro${x.entries.length === 1 ? '' : 's'}</span></div>
         <div><div class="timeline" aria-hidden="true">${bars}</div><div class="ticks" aria-hidden="true">${ticks}</div></div>
         ${(() => { const ov = x.entries.filter((a, i) => x.entries.some((b2, j) => j !== i && a.start < b2.end - EPS && b2.start < a.end - EPS)); return ov.length ? `<div class="note"><strong class="neg">Hay tramos que se solapan este día</strong> (${ov.map((o) => hm(o.start) + '–' + hm(o.end)).join(', ')}): suman horas de más. Edita uno y te propondré cómo ajustarlo.</div>` : ''; })()}
-        <div class="list">${absRows}${rows || (absRows ? '' : '<div class="empty">Aún no hay horas este día.</div>')}</div>
+        <div class="list">${x.adj.map((j) => `<div class="entry abs"><span class="t">Ajuste de bolsa</span><div style="min-width:0"><div class="p"><span class="${signCls(j.hours)}">${sg(j.hours)}</span></div><div class="sub">${esc(j.reason || '')}</div></div><span></span><div class="acts"><button class="btn ghost icon" data-act="edit-adj" data-id="${j.id}" aria-label="Editar ajuste">${ICON.edit}</button></div></div>`).join('')}${absRows}${rows || (absRows ? '' : '<div class="empty">Aún no hay horas este día.</div>')}</div>
         ${x.entries.length ? '' : (() => { const prev = lastDayWithEntries(date); return prev ? `<div><button class="btn sm" data-act="copy-day" data-from="${prev}">Copiar las tareas del ${DIAS[dow(prev)]} ${shortDate(prev)}</button></div>` : ''; })()}
       </div>`;
   }
@@ -770,6 +780,33 @@
           if (n > 400) break;
         }
         persist(); closeDialog(); route(); toast(ex ? 'Ausencia actualizada' : n + ' día' + (n === 1 ? '' : 's') + ' de ' + type.toLowerCase());
+      };
+    });
+  }
+
+  /* Ajuste de bolsa: suma o resta horas sin tocar los registros (p. ej. horas pagadas en nómina) */
+  function adjustDialog(date, ex) {
+    ex = ex || null;
+    openDialog(`<h2>${ex ? 'Editar ajuste de bolsa' : 'Ajustar la bolsa de horas'}</h2>
+      <p class="small muted">Suma o resta horas de la bolsa sin cambiar tus registros. Por ejemplo, −10 h si te pagan horas extra en nómina, o +2 h si te reconocen horas que no apuntaste.</p>
+      <div class="fields">
+        <div class="field"><label for="j-d">Fecha</label><input class="input" type="date" id="j-d" value="${ex ? ex.date : date}"></div>
+        <div class="field"><label for="j-s">Operación</label><select class="input" id="j-s"><option value="-1" ${!ex || ex.hours < 0 ? 'selected' : ''}>Restar horas (−)</option><option value="1" ${ex && ex.hours > 0 ? 'selected' : ''}>Sumar horas (+)</option></select></div>
+        <div class="field"><label for="j-h">Horas</label><input class="input num" type="number" min="0.25" step="0.25" id="j-h" value="${ex ? Math.abs(ex.hours) : ''}" placeholder="10"></div>
+      </div>
+      <div class="field" style="margin-top:12px"><label for="j-r">Motivo</label><input class="input" id="j-r" value="${esc(ex ? ex.reason || '' : '')}" placeholder="Horas pagadas en la nómina de noviembre"></div>
+      <p class="small neg" id="j-err" hidden></p>
+      <div class="row end" style="margin-top:16px">${ex ? '<button class="btn danger" id="j-del" style="margin-right:auto">Quitar</button>' : ''}<button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="j-ok">Guardar</button></div>`,
+    (dlg) => {
+      const del = $('#j-del', dlg);
+      if (del) del.onclick = () => { S.adjustments = S.adjustments.filter((x) => x !== ex); persist(); closeDialog(); route(); toastUndo('Ajuste quitado', () => { S.adjustments.push(ex); persist(); route(); }); };
+      $('#j-ok', dlg).onclick = () => {
+        const h = Math.round((parseFloat(($('#j-h', dlg).value || '').replace(',', '.')) || 0) * 4) / 4;
+        const d = $('#j-d', dlg).value;
+        if (!(h > 0) || !d) { const e = $('#j-err', dlg); e.textContent = 'Indica la fecha y las horas (múltiplos de 15 min).'; e.hidden = false; return; }
+        const rec = { date: d, hours: h * +$('#j-s', dlg).value, reason: $('#j-r', dlg).value.trim() };
+        if (ex) Object.assign(ex, rec); else S.adjustments.push(Object.assign({ id: uid() }, rec));
+        persist(); closeDialog(); route(); toast('Bolsa ' + (rec.hours > 0 ? '+' : '−') + fh(Math.abs(rec.hours)) + ' el ' + shortDate(d));
       };
     });
   }
@@ -920,8 +957,8 @@
       const missing = !x.has && isWeekday(x.date) && x.date < todayISO();
       return `<a class="wrow" href="#/hoy?d=${x.date}" style="color:inherit;text-decoration:none">
         <span><strong>${DIAS3[d.getDay()]} ${d.getDate()}</strong>${x.date === todayISO() ? ' <span class="xs muted">hoy</span>' : ''}</span>
-        <span>${x.fullAbs && !x.worked ? `<span class="small neg ell">${esc(abs)}</span>` : `<span class="stack">${segs}</span>${abs ? `<span class="xs neg ell">${esc(abs)}</span>` : ''}`}${missing ? '<span class="xs neg">Sin registrar</span>' : ''}</span>
-        <span class="num" style="text-align:right">${x.worked ? fh(x.worked) : '—'} <span class="${signCls(x.bolsa)}">${x.has ? sg(x.bolsa) : ''}</span></span></a>`;
+        <span>${x.fullAbs && !x.worked ? `<span class="small neg ell">${esc(abs)}</span>` : `<span class="stack">${segs}</span>${abs ? `<span class="xs neg ell">${esc(abs)}</span>` : ''}`}${missing && !x.adjH ? '<span class="xs neg">Sin registrar</span>' : ''}${x.adjH ? `<span class="xs ell ${signCls(x.adjH)}">Ajuste de bolsa ${sg(x.adjH)}</span>` : ''}</span>
+        <span class="num" style="text-align:right">${x.worked ? fh(x.worked) : '—'} <span class="${signCls(x.bolsa)}">${x.has || x.adjH ? sg(x.bolsa) : ''}</span></span></a>`;
     }).join('');
     const projList = [...byProj.entries()].sort((a, b) => b[1].h - a[1].h);
     const top = projList.length ? projList[0][1].h : 1;
@@ -961,9 +998,9 @@
           <span class="small muted">${vt} días laborables al año · <a href="#/ajustes">cambiar en Ajustes</a></span>
         </div>
         <div class="card pad">
-          <h2>Bolsa de horas ${y}</h2>
+          <div class="row between"><h2>Bolsa de horas ${y}</h2><button class="btn sm" data-act="adjust" data-d="${todayISO()}">Ajustar bolsa…</button></div>
           <div class="val num ${signCls(ys.bolsa)}" style="font-size:36px">${sg(ys.bolsa, 1)}</div>
-          <span class="small muted">Suma de lo trabajado cada día menos la jornada de ${fh(curJornada())}. Los festivos y ausencias no restan.</span>
+          <span class="small muted">Suma de lo trabajado cada día menos la jornada de ${fh(curJornada())}. Los festivos y vacaciones no restan; los asuntos propios y los ajustes sí. <a href="#/ausencias?y=${y}">Ver ajustes</a></span>
           ${ys.missing.length ? `<span class="small neg">${ys.missing.length} día${ys.missing.length === 1 ? '' : 's'} laborable${ys.missing.length === 1 ? '' : 's'} sin registrar este año (no cuentan en la bolsa). <a href="#/hoy?d=${ys.missing[ys.missing.length - 1]}">Ir al último</a></span>` : ''}
         </div>
       </div>`;
@@ -1060,6 +1097,10 @@
           <span class="small muted">Las ausencias de día completo no restan de la bolsa. Puedes cambiarlo por tipo en <a href="#/ajustes">Ajustes</a>.</span>
         </div>
       </div>
+      ${(() => { const js = (S.adjustments || []).filter((j) => j.date.startsWith(String(y))).sort((a, b) => (a.date < b.date ? -1 : 1)); const tot = js.reduce((a, j) => a + j.hours, 0);
+        return `<div class="card pad"><div class="row between"><h2>Ajustes de bolsa ${y}</h2><button class="btn sm" data-act="adjust" data-d="${String(y) === String(new Date().getFullYear()) ? todayISO() : y + '-12-31'}">Añadir ajuste</button></div>
+          <span class="small muted">Horas que se suman o restan de la bolsa sin tocar los registros, por ejemplo horas extra pagadas en nómina. Para librar un día o unas horas a cuenta de la bolsa, márcalo como ausencia «Asuntos propios» (resta de la bolsa).</span>
+          ${js.length ? `<div class="list">${js.map((j) => `<div class="entry"><span class="t">${DIAS3[dow(j.date)]} ${shortDate(j.date)} ${j.date.slice(0, 4)}</span><div style="min-width:0"><div class="sub" style="color:var(--ink)">${esc(j.reason || 'Sin motivo')}</div></div><span class="h num ${signCls(j.hours)}">${sg(j.hours)}</span><div class="acts"><button class="btn ghost icon" data-act="edit-adj" data-id="${j.id}" aria-label="Editar ajuste">${ICON.edit}</button></div></div>`).join('')}</div><div class="row between"><span class="muted">Total ${y}</span><strong class="num ${signCls(tot)}">${sg(tot)}</strong></div>` : '<div class="empty">Sin ajustes este año.</div>'}</div>`; })()}
       ${groupHtml || '<div class="card empty">No hay ausencias en ' + y + '.</div>'}`;
   }
 
@@ -1090,8 +1131,8 @@
     const absC = new Map();
     for (let d = R.from; d <= end; d = addDays(d, 1)) {
       const x = day(d); const b = buckets.get(bucketOf(d));
-      if (!x.has) continue;
-      b.worked += x.worked; b.bolsa += x.bolsa; b.expected += x.expected; b.has = true;
+      if (!x.has && !x.adjH) continue;
+      b.worked += x.worked; b.bolsa += x.bolsa; if (x.has) b.expected += x.expected; b.has = true;
       bolsaT += x.bolsa; if (x.worked > 0) days++;
       for (const a of x.abs) absC.set(a.type, (absC.get(a.type) || 0) + 1);
     }
@@ -1343,6 +1384,8 @@
         toastUndo('Ausencia quitada', () => { S.absences.push(a); persist(); rerender(); });
       },
       absence() { absenceDialog(date); },
+      'edit-adj'() { const j = S.adjustments.find((x) => x.id === id); if (j) adjustDialog(j.date, j); },
+      'adjust'() { adjustDialog(b.getAttribute('data-d') || todayISO()); },
       'edit-abs'() { const a = S.absences.find((x) => x.id === id); if (a) absenceDialog(a.date, a); },
       'absence-y'() { const y = b.getAttribute('data-y'); absenceDialog(String(y) === String(new Date().getFullYear()) ? todayISO() : y + '-01-01'); },
       'copy-day'() {
@@ -1467,10 +1510,11 @@
     const touch = (k, sg, setMt) => { cur.set(k, sg); if (!baselineOnly && SIG && SIG.get(k) !== sg) setMt(now); };
     for (const e of S.entries) touch('e:' + e.id, sigOf(e), (t) => { e.mt = t; });
     for (const a of S.absences) touch('a:' + a.id, sigOf(a), (t) => { a.mt = t; });
+    for (const j of S.adjustments || []) touch('j:' + j.id, sigOf(j), (t) => { j.mt = t; });
     for (const [n, m] of Object.entries(S.projects)) touch('p:' + n, sigOf(m || {}), (t) => { S.projects[n] = Object.assign({}, m, { mt: t }); });
     touch('s', JSON.stringify(S.settings), (t) => { S.meta.settingsMt = t; });
     touch('r', JSON.stringify(S.running), (t) => { S.meta.runningMt = t; });
-    if (!baselineOnly && SIG) for (const k of SIG.keys()) if (!cur.has(k) && /^[eap]:/.test(k)) S.deleted[k] = now;
+    if (!baselineOnly && SIG) for (const k of SIG.keys()) if (!cur.has(k) && /^[eapj]:/.test(k)) S.deleted[k] = now;
     // los registros recuperados («deshacer») anulan su marca de borrado
     for (const k of cur.keys()) if (S.deleted[k] && SIG && !SIG.has(k)) delete S.deleted[k];
     SIG = cur;
@@ -1489,6 +1533,7 @@
     };
     out.entries = pick(L.entries || [], R.entries || [], 'e:');
     out.absences = pick(L.absences || [], R.absences || [], 'a:');
+    out.adjustments = pick(L.adjustments || [], R.adjustments || [], 'j:');
     const pr = Object.assign({}, L.projects || {});
     for (const [n, m] of Object.entries(R.projects || {})) if (!pr[n] || ((m && m.mt) || 0) > ((pr[n] && pr[n].mt) || 0)) pr[n] = m;
     for (const n of Object.keys(pr)) if (del['p:' + n] && del['p:' + n] >= ((pr[n] && pr[n].mt) || 0)) delete pr[n];
@@ -1503,7 +1548,7 @@
     return out;
   }
   const stateSig = (st) => JSON.stringify([
-    (st.entries || []).map((e) => e.id + (e.mt || 0)).sort(), (st.absences || []).map((a) => a.id + (a.mt || 0)).sort(),
+    (st.entries || []).map((e) => e.id + (e.mt || 0)).sort(), (st.absences || []).map((a) => a.id + (a.mt || 0)).sort(), (st.adjustments || []).map((j) => j.id + (j.mt || 0)).sort(),
     Object.keys(st.deleted || {}).length, (st.meta || {}).settingsMt || 0, (st.meta || {}).runningMt || 0,
     Object.entries(st.projects || {}).map(([n, m]) => n + ((m && m.mt) || 0)).sort()
   ]);
@@ -1757,10 +1802,12 @@
   function restoreFrom(data) {
     const now = Date.now();
     const back = normalize(data);
-    const keep = new Set([...back.entries.map((e) => 'e:' + e.id), ...back.absences.map((a) => 'a:' + a.id), ...Object.keys(back.projects).map((n) => 'p:' + n)]);
+    const keep = new Set([...back.entries.map((e) => 'e:' + e.id), ...back.absences.map((a) => 'a:' + a.id), ...back.adjustments.map((j) => 'j:' + j.id), ...Object.keys(back.projects).map((n) => 'p:' + n)]);
     const del = Object.assign({}, S.deleted || {});
     for (const e of S.entries) if (!keep.has('e:' + e.id)) del['e:' + e.id] = now;
     for (const a of S.absences) if (!keep.has('a:' + a.id)) del['a:' + a.id] = now;
+    for (const j of S.adjustments || []) if (!keep.has('j:' + j.id)) del['j:' + j.id] = now;
+    back.adjustments.forEach((j) => { j.mt = now; });
     for (const n of Object.keys(S.projects)) if (!keep.has('p:' + n)) del['p:' + n] = now;
     for (const k of keep) delete del[k];
     back.entries.forEach((e) => { e.mt = now; }); back.absences.forEach((a) => { a.mt = now; });
