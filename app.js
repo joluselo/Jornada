@@ -651,7 +651,7 @@
 
       <div class="card pad">
         <div class="row between"><h2>Imputar horas</h2><span class="small muted hide-m">La hora de inicio continúa donde terminó el último registro</span></div>
-        ${quick ? `<div><div class="lbl" style="margin-bottom:8px">Recientes · un toque para empezar ahora</div><div class="chips scrollx">${quick}</div></div>` : ''}
+        ${quick ? `<div><div class="lbl" style="margin-bottom:8px">${r && date === todayISO() ? 'Cambiar de tarea · un toque cierra la actual y empieza esta a la misma hora' : 'Recientes · un toque para empezar ahora'}</div><div class="chips scrollx">${quick}</div></div>` : ''}
         <div class="fields">
           <div class="field wide"><label for="f-p">Proyecto</label><input class="input" id="f-p" list="dl-p" value="${esc(form.project)}" placeholder="26-001 Nombre del proyecto" data-f="project" autocomplete="off"></div>
           <div class="field wide"><label for="f-t">Tipo de tarea</label><input class="input" id="f-t" list="dl-t" value="${esc(form.task)}" data-f="task" autocomplete="off"></div>
@@ -672,6 +672,7 @@
       <div class="card pad">
         <div class="row between"><h2>El día</h2><span class="small muted">${x.entries.length} registro${x.entries.length === 1 ? '' : 's'}</span></div>
         <div><div class="timeline" aria-hidden="true">${bars}</div><div class="ticks" aria-hidden="true">${ticks}</div></div>
+        ${(() => { const ov = x.entries.filter((a, i) => x.entries.some((b2, j) => j !== i && a.start < b2.end - EPS && b2.start < a.end - EPS)); return ov.length ? `<div class="note"><strong class="neg">Hay tramos que se solapan este día</strong> (${ov.map((o) => hm(o.start) + '–' + hm(o.end)).join(', ')}): suman horas de más. Edita uno y te propondré cómo ajustarlo.</div>` : ''; })()}
         <div class="list">${absRows}${rows || (absRows ? '' : '<div class="empty">Aún no hay horas este día.</div>')}</div>
         ${x.entries.length ? '' : (() => { const prev = lastDayWithEntries(date); return prev ? `<div><button class="btn sm" data-act="copy-day" data-from="${prev}">Copiar las tareas del ${DIAS[dow(prev)]} ${shortDate(prev)}</button></div>` : ''; })()}
       </div>`;
@@ -707,9 +708,8 @@
         if (!(en > s)) { err.textContent = 'La hora de fin debe ser posterior a la de inicio.'; err.hidden = false; return; }
         if (!proj) { err.textContent = 'Indica un proyecto.'; err.hidden = false; return; }
         const rec = { date: $('#e-d', dlg).value, start: round2(s), end: round2(en), project: proj, task: $('#e-t', dlg).value.trim(), notes: $('#e-n', dlg).value.trim() };
-        if (isNew) S.entries.push(Object.assign({ id: uid() }, rec)); else Object.assign(e, rec);
-        persist(); closeDialog(); route();
-        if (opts && opts.after) opts.after();
+        closeDialog();
+        saveEntry(rec, isNew ? null : e, () => { route(); if (opts && opts.after) opts.after(); });
       };
     });
   }
@@ -752,11 +752,65 @@
     });
   }
 
-  function startTimer(project, task, notes) {
+  /* Solapes: nunca se guardan dos tramos que se pisen en el mismo día. */
+  const EPS = 0.001;
+  function conflicts(rec, excludeId) {
+    return S.entries.filter((x) => x.date === rec.date && x.id !== excludeId && rec.start < x.end - EPS && rec.end > x.start + EPS).sort((a, b) => a.start - b.start);
+  }
+  // Ajusta el tramo nuevo a los huecos libres; null si queda dentro de otro tramo
+  function fitNew(rec, excludeId) {
+    const r = Object.assign({}, rec);
+    for (const x of conflicts(r, excludeId)) {
+      if (x.start <= r.start + EPS && x.end > r.start) r.start = x.end;
+      else if (x.start < r.end && x.end >= r.end - EPS) r.end = x.start;
+      else return null; // el otro tramo queda dentro: habría que partir el nuevo
+      if (!(r.end > r.start + EPS)) return null;
+    }
+    return r;
+  }
+  // Recorta (o parte, o quita) los tramos existentes para dejar sitio al nuevo
+  function trimOthers(rec, excludeId) {
+    const removed = [];
+    for (const x of conflicts(rec, excludeId)) {
+      if (x.start >= rec.start - EPS && x.end <= rec.end + EPS) { S.entries = S.entries.filter((y) => y !== x); removed.push(x); }
+      else if (x.start < rec.start && x.end > rec.end) { S.entries.push(Object.assign({}, x, { id: uid(), start: rec.end })); x.end = rec.start; }
+      else if (x.start < rec.start) x.end = rec.start;
+      else x.start = rec.end;
+    }
+    return removed;
+  }
+  /* Guarda un tramo comprobando solapes. Si hay, pregunta cómo ajustarlo. */
+  function saveEntry(rec, existing, done) {
+    const id = existing ? existing.id : null;
+    const cs = conflicts(rec, id);
+    const commit = (r) => { if (existing) Object.assign(existing, r); else S.entries.push(Object.assign({ id: uid() }, r)); persist(); if (done) done(r); };
+    if (!cs.length) return commit(rec);
+    const fit = fitNew(rec, id);
+    const list = cs.map((x) => `<li>${hm(x.start)}–${hm(x.end)} · ${esc(x.project)}${x.task ? ' · ' + esc(x.task) : ''}</li>`).join('');
+    openDialog(`<h2>Se solapa con otra tarea</h2>
+      <p>El tramo ${hm(rec.start)}–${hm(rec.end)} coincide en el tiempo con:</p><ul>${list}</ul>
+      <p class="small muted">Para no sumar horas de más, ajusta uno de los dos.</p>
+      <div class="row end" style="margin-top:16px;flex-wrap:wrap">
+        <button class="btn ghost" data-close>Cancelar</button>
+        <button class="btn" id="ov-other">Recortar ${cs.length === 1 ? 'la otra' : 'las otras'}</button>
+        ${fit ? `<button class="btn primary" id="ov-fit">Ajustar a ${hm(fit.start)}–${hm(fit.end)}</button>` : ''}
+      </div>`,
+    (dlg) => {
+      const f = $('#ov-fit', dlg);
+      if (f) f.onclick = () => { closeDialog(); commit(fit); toast('Ajustada a ' + hm(fit.start) + '–' + hm(fit.end)); };
+      $('#ov-other', dlg).onclick = () => { closeDialog(); const rm = trimOthers(rec, id); commit(rec); toast(rm.length ? 'Recortadas; ' + rm.length + ' quedaba' + (rm.length === 1 ? '' : 'n') + ' dentro y se quit' + (rm.length === 1 ? 'ó' : 'aron') : 'Recortada la otra tarea'); };
+    });
+  }
+  function startTimer(project, task, notes, atStart) {
     if (!project) { toast('Elige un proyecto'); return; }
     const now = new Date();
     try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { /* nada */ }
-    S.running = { project, task: task || '', notes: notes || '', startTs: now.toISOString(), date: iso(now), start: roundH(now.getHours() + now.getMinutes() / 60) };
+    let start = atStart != null ? atStart : roundH(now.getHours() + now.getMinutes() / 60);
+    // empieza justo donde terminó la última tarea de hoy si está a 15 min o menos, y nunca antes
+    const ends = day(iso(now)).entries.map((x) => x.end).filter((e) => e <= start + 0.5);
+    const lastEnd = ends.length ? Math.max(...ends) : null;
+    if (lastEnd != null && (lastEnd > start || start - lastEnd <= 0.25 + EPS)) start = lastEnd;
+    S.running = { project, task: task || '', notes: notes || '', startTs: now.toISOString(), date: iso(now), start };
     persist(); route();
   }
   /* Cronómetro olvidado: si sigue en marcha desde otro día, pasada la hora de salida
@@ -804,16 +858,25 @@
   function notify(title, body) {
     try { if ('Notification' in window && Notification.permission === 'granted' && document.visibilityState === 'hidden') new Notification(title, { body, icon: 'icon.svg', tag: 'jornada-timer' }); } catch (e) { /* sin notificaciones */ }
   }
-  function stopTimer(forcedEnd) {
+  function stopTimer(forcedEnd, opts) {
     const r = S.running; if (!r) return;
     if (forcedEnd == null) { const why = timerStale(); if (why || (Date.now() - new Date(r.startTs).getTime()) / 36e5 > (S.settings.timerMax || 6)) { staleDialog(why || 'mucho tiempo seguido'); return; } }
     const now = new Date();
     let end = forcedEnd != null ? forcedEnd : iso(now) === r.date ? roundH(now.getHours() + now.getMinutes() / 60) : 23.75;
-    if (end <= r.start) end = r.start + (S.settings.round || 15) / 60;
+    if (end <= r.start + EPS) {
+      // redondeado da 0 min: no se apunta nada para no sumar horas de más
+      S.running = null; form = null; persist();
+      if (!(opts && opts.quiet)) { route(); toast('Menos de 8 minutos: no se ha guardado ningún tramo'); }
+      return r.start;
+    }
+    // no pisar una tarea posterior ya registrada ese día
+    const nexts = day(r.date).entries.map((x) => x.start).filter((st) => st >= r.start + EPS && st < end);
+    if (nexts.length) end = Math.min(...nexts);
     S.entries.push({ id: uid(), date: r.date, start: round2(r.start), end: round2(end), project: r.project, task: r.task, notes: r.notes });
     S.running = null;
     form = null;
-    persist(); route(); toast('Guardado: ' + hm(r.start) + '–' + hm(end) + ' · ' + r.project);
+    persist(); if (!(opts && opts.quiet)) { route(); toast('Guardado: ' + hm(r.start) + '–' + hm(end) + ' · ' + r.project); }
+    return end;
   }
 
   // ───────────────────────── Vista: Semana ─────────────────────────
@@ -1196,18 +1259,22 @@
         const s = roundH(toH(form.start)), e = roundH(toH(form.end));
         if (!form.project.trim()) { toast('Elige o escribe un proyecto'); $('#f-p').focus(); return; }
         if (!(e > s)) { toast('La hora de fin debe ser posterior a la de inicio'); $('#f-e').focus(); return; }
-        const overl = day(date).entries.find((x) => s < x.end - 0.001 && e > x.start + 0.001);
-        S.entries.push({ id: uid(), date, start: round2(s), end: round2(e), project: form.project.trim(), task: form.task.trim(), notes: form.notes.trim() });
-        persist();
         const keep = { project: form.project.trim(), task: form.task.trim() };
-        form = null; clearDraft(); resetForm(date, keep); rerender();
-        toast('Añadido ' + fh(e - s) + (overl ? ' · se solapa con ' + hm(overl.start) + '–' + hm(overl.end) : ''));
+        saveEntry({ date, start: round2(s), end: round2(e), project: keep.project, task: keep.task, notes: form.notes.trim() }, null, (r) => {
+          form = null; clearDraft(); resetForm(date, keep); rerender(); toast('Añadido ' + fh(r.end - r.start));
+        });
       },
       start() { startTimer(form.project.trim(), form.task.trim(), form.notes.trim()); },
       quick() {
         const c = recentCombos(6)[+b.getAttribute('data-i')];
         if (!c) return;
         if (date === todayISO() && !S.running) { startTimer(c.project, c.task, ''); toast('En marcha: ' + c.project); }
+        else if (date === todayISO() && S.running && !timerStale()) {
+          if (S.running.project === c.project && S.running.task === c.task) return;
+          const end = stopTimer(undefined, { quiet: true });
+          if (end == null) return;
+          startTimer(c.project, c.task, '', end); toast('Cambio de tarea a las ' + hm(end) + ': ' + c.project);
+        }
         else { form.project = c.project; form.task = c.task; rerender(); }
       },
       stop: stopTimer,
