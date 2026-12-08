@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '19';
+  const APP_VERSION = '20';
   // ───────────────────────── Utilidades ─────────────────────────
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -950,6 +950,7 @@
     if (!pl) return;
     TLD = { tl, wrap, pl, x0: ev.clientX, w: tl.getBoundingClientRect().width, span: wrap.dataset.t1 - wrap.dataset.t0, moved: false, v: pl.kind === 'b' ? pl.t : 0, seg };
     try { tl.setPointerCapture(ev.pointerId); } catch (e) { /* nada */ }
+    tl.classList.add('active');
     if (hd) ev.preventDefault();
   }
   function tlMove(ev) {
@@ -976,7 +977,7 @@
   function tlUp(ev) {
     if (!TLD) return;
     const d = TLD; TLD = null;
-    $('.tlbub', d.wrap).hidden = true; d.tl.classList.remove('dragging');
+    $('.tlbub', d.wrap).hidden = true; d.tl.classList.remove('dragging', 'active');
     if (ev.type === 'pointercancel') { rerender(); return; }
     if (d.moved) tlCommit(d.pl, d.v);
     else if (d.seg && d.pl.e) entryDialog(d.pl.e);

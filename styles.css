@@ -106,7 +106,9 @@ textarea.input{min-height:64px;resize:vertical}
 .timeline i.seg{cursor:grab}
 .timeline.dragging, .timeline.dragging i.seg{cursor:grabbing}
 .timeline i.run{opacity:.5}
-.timeline .hd{position:absolute;top:-3px;bottom:-3px;width:6px;margin-left:-3px;border-radius:3px;background:var(--surface2);box-shadow:0 0 0 1px rgba(43,39,34,.35);cursor:ew-resize;z-index:2;touch-action:none;opacity:.85}
+.timeline .hd{position:absolute;top:-3px;bottom:-3px;width:6px;margin-left:-3px;border-radius:3px;background:var(--surface2);box-shadow:0 0 0 1px rgba(43,39,34,.35);cursor:ew-resize;z-index:2;touch-action:none;opacity:0;transition:opacity .15s}
+@media (hover:hover){.timeline:hover .hd{opacity:.7}}
+.timeline.active .hd{opacity:.85}
 .timeline .hd::before{content:'';position:absolute;left:-9px;right:-9px;top:-6px;bottom:-6px}
 .timeline .hd:hover,.timeline .hd:focus-visible{opacity:1;background:var(--ink);outline:none}
 .ticks{position:relative;height:16px;margin-top:4px;font-size:11px;color:var(--stone)}
