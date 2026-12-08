@@ -96,9 +96,30 @@ textarea.input{min-height:64px;resize:vertical}
 .wd .pill{display:block;padding:0 3px}
 
 /* Timeline & entries */
-.timeline{position:relative;height:28px;border-radius:8px;background:var(--soft);overflow:hidden}
-.timeline i{position:absolute;top:0;bottom:0;border-radius:4px}
-.ticks{display:flex;justify-content:space-between;font-size:11px;color:var(--stone)}
+.tlwrap{position:relative;user-select:none;-webkit-user-select:none}
+.tlabels{position:relative;height:18px;margin-bottom:4px;font-size:11px;color:var(--ink);font-variant-numeric:tabular-nums}
+.tlabels.two{height:32px}
+.tlabels span{position:absolute;bottom:0;transform:translateX(-50%);white-space:nowrap;line-height:14px}
+.tlabels span.r1{bottom:15px;color:var(--stone)}
+.timeline{position:relative;height:28px;border-radius:8px;background:var(--soft);touch-action:pan-y}
+.timeline i{position:absolute;top:0;bottom:0;border-radius:4px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
+.timeline i.seg{cursor:grab}
+.timeline.dragging, .timeline.dragging i.seg{cursor:grabbing}
+.timeline i.run{opacity:.5}
+.timeline .hd{position:absolute;top:-3px;bottom:-3px;width:6px;margin-left:-3px;border-radius:3px;background:var(--surface2);box-shadow:0 0 0 1px rgba(43,39,34,.35);cursor:ew-resize;z-index:2;touch-action:none;opacity:.85}
+.timeline .hd::before{content:'';position:absolute;left:-9px;right:-9px;top:-6px;bottom:-6px}
+.timeline .hd:hover,.timeline .hd:focus-visible{opacity:1;background:var(--ink);outline:none}
+.ticks{position:relative;height:16px;margin-top:4px;font-size:11px;color:var(--stone)}
+.ticks span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.ticks span:first-child{transform:none}
+.ticks span:last-child{transform:translateX(-100%)}
+.tlbub{position:absolute;top:-6px;transform:translate(-50%,-100%);background:var(--ink);color:#fff;font-size:13px;font-weight:600;padding:4px 8px;border-radius:6px;white-space:nowrap;pointer-events:none;z-index:3;font-variant-numeric:tabular-nums}
+@media (pointer:coarse){
+  .timeline{height:36px}
+  .timeline .hd{width:8px;margin-left:-4px}
+  .timeline .hd::before{left:-18px;right:-18px;top:-4px;bottom:-4px}
+  .tlbub{font-size:16px;padding:6px 10px;top:-10px}
+}
 .list{display:flex;flex-direction:column}
 .entry{display:grid;grid-template-columns:150px 1fr auto auto;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--soft)}
 .entry:first-child{border-top:0}

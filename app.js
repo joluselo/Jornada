@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '18';
+  const APP_VERSION = '19';
   // ───────────────────────── Utilidades ─────────────────────────
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -639,10 +639,8 @@
     const fs = toH(form.start), fe = toH(form.end);
     const fdur = fe > fs ? fh(fe - fs) : '';
 
-    const T0 = 7, T1 = 21, span = T1 - T0;
-    const bars = x.entries.map((e) => `<i title="${esc(hm(e.start) + '–' + hm(e.end) + ' ' + e.project)}" style="left:${((Math.max(e.start, T0) - T0) / span) * 100}%;width:${((Math.min(e.end, T1) - Math.max(e.start, T0)) / span) * 100}%;background:${colorOf(e.project)}"></i>`).join('')
-      + (r && r.date === date ? `<i style="left:${((Math.max(r.start, T0) - T0) / span) * 100}%;width:${(Math.max(0.1, Math.min(runH, T1 - r.start)) / span) * 100}%;background:${colorOf(r.project)};opacity:.5"></i>` : '');
-    const ticks = [8, 10, 12, 14, 16, 18, 20].map((h) => `<span>${h}:00</span>`).join('');
+    const tlRun = r && r.date === date ? { start: r.start, end: Math.min(24, r.start + Math.max(runH, 0.1)), project: r.project } : null;
+    const tl = tlBuild(date, x.entries, tlRun);
     const absRows = x.abs.map((a) => `
       <div class="entry abs"><span class="t">${a.hours == null ? 'Día completo' : fh(a.hours)}</span>
         <div style="min-width:0"><div class="p">${absPill(a.type)}<span>${esc(a.type)}${a.type === 'Vacaciones' ? ' ' + (a.vacYear || date.slice(0, 4)) : ''}</span></div><div class="sub">${esc(a.note || (absType(a.type).subtract ? 'Resta de la bolsa' : 'No resta de la bolsa'))}</div></div>
@@ -696,7 +694,7 @@
 
       <div class="card pad">
         <div class="row between"><h2>El día</h2><span class="small muted">${x.entries.length} registro${x.entries.length === 1 ? '' : 's'}</span></div>
-        <div><div class="timeline" aria-hidden="true">${bars}</div><div class="ticks" aria-hidden="true">${ticks}</div></div>
+        ${tl}
         ${(() => { const ov = x.entries.filter((a, i) => x.entries.some((b2, j) => j !== i && a.start < b2.end - EPS && b2.start < a.end - EPS)); return ov.length ? `<div class="note"><strong class="neg">Hay tramos que se solapan este día</strong> (${ov.map((o) => hm(o.start) + '–' + hm(o.end)).join(', ')}): suman horas de más. Edita uno y te propondré cómo ajustarlo.</div>` : ''; })()}
         <div class="list">${x.adj.map((j) => `<div class="entry abs"><span class="t">Ajuste de bolsa</span><div style="min-width:0"><div class="p"><span class="${signCls(j.hours)}">${sg(j.hours)}</span></div><div class="sub">${esc(j.reason || '')}</div></div><span></span><div class="acts"><button class="btn ghost icon" data-act="edit-adj" data-id="${j.id}" aria-label="Editar ajuste">${ICON.edit}</button></div></div>`).join('')}${absRows}${rows || (absRows ? '' : '<div class="empty">Aún no hay horas este día.</div>')}</div>
         ${x.entries.length ? '' : (() => { const prev = lastDayWithEntries(date); return prev ? `<div><button class="btn sm" data-act="copy-day" data-from="${prev}">Copiar las tareas del ${DIAS[dow(prev)]} ${shortDate(prev)}</button></div>` : ''; })()}
@@ -837,6 +835,159 @@
       else x.start = rec.end;
     }
     return removed;
+  }
+  /* ── Barra del día editable: manejadores en cada límite (saltos de 15 min) ── */
+  function tlRange(entries, run) {
+    const all = entries.concat(run ? [run] : []);
+    let t0 = Math.min(7, ...all.map((e) => Math.floor(e.start)));
+    let t1 = Math.max(21, ...all.map((e) => Math.ceil(e.end)));
+    if (t0 % 2) t0 -= 1; if (t1 % 2) t1 += 1;
+    return [Math.max(0, t0), Math.min(24, t1)];
+  }
+  function tlInner(entries, run, T0, T1) {
+    const pc = (t) => ((Math.min(Math.max(t, T0), T1) - T0) / (T1 - T0)) * 100;
+    const es = entries.slice().sort((a, b) => a.start - b.start);
+    const segs = es.map((e) => `<i class="seg" data-id="${e.id}" title="${esc(hm(e.start) + '–' + hm(e.end) + ' ' + e.project)}" style="left:${pc(e.start)}%;width:${pc(e.end) - pc(e.start)}%;background:${colorOf(e.project)}"></i>`).join('')
+      + (run ? `<i class="run" style="left:${pc(run.start)}%;width:${pc(run.end) - pc(run.start)}%;background:${colorOf(run.project)}"></i>` : '');
+    const ts = [...new Set(es.flatMap((e) => [round2(e.start), round2(e.end)]))].sort((a, b) => a - b);
+    const hds = ts.map((t) => `<b class="hd" data-t="${t}" tabindex="0" role="slider" aria-label="Mover el límite de las ${hm(t)}" aria-valuetext="${hm(t)}" style="left:${pc(t)}%"></b>`).join('');
+    const lts = run ? [...new Set(ts.concat([round2(run.start)]))].sort((a, b) => a - b) : ts;
+    const labels = lts.map((t) => `<span data-t="${t}" style="left:${pc(t)}%">${hm(t)}</span>`).join('');
+    return { inner: segs + hds, labels };
+  }
+  function tlBuild(date, entries, run) {
+    const [T0, T1] = tlRange(entries, run);
+    const { inner, labels } = tlInner(entries, run, T0, T1);
+    const ticks = []; for (let h = T0; h <= T1; h += 2) ticks.push(`<span style="left:${((h - T0) / (T1 - T0)) * 100}%">${h}:00</span>`);
+    return `<div class="tlwrap" data-date="${date}" data-t0="${T0}" data-t1="${T1}">
+      <div class="tlabels" aria-hidden="true">${labels}</div>
+      <div class="timeline">${inner}</div>
+      <div class="ticks" aria-hidden="true">${ticks.join('')}</div>
+      <span class="tlbub" hidden></span></div>`;
+  }
+  // Coloca las etiquetas de hora sin que se pisen: segunda fila si hace falta; si tampoco cabe, se oculta
+  function fitTlLabels() {
+    document.querySelectorAll('.tlabels').forEach((box) => {
+      const ends = [-1e9, -1e9]; let two = false;
+      [...box.children].forEach((sp) => {
+        sp.hidden = false; sp.classList.remove('r1');
+        const r = sp.getBoundingClientRect();
+        const k = ends.findIndex((e) => r.left > e + 4);
+        if (k < 0) { sp.hidden = true; return; }
+        if (k === 1) { sp.classList.add('r1'); two = true; }
+        ends[k] = r.right;
+      });
+      box.classList.toggle('two', two);
+    });
+    // Eje: si las horas no caben, se muestran alternas
+    document.querySelectorAll('.tlwrap .ticks').forEach((box) => {
+      const sp = [...box.children]; sp.forEach((x) => { x.style.visibility = ''; });
+      let end = -1e9;
+      sp.forEach((x, i) => { const r = x.getBoundingClientRect(); if (r.left > end + 6) end = r.right; else x.style.visibility = 'hidden'; });
+    });
+  }
+  function tlDayEntries(date) { return S.entries.filter((e) => e.date === date).sort((a, b) => a.start - b.start); }
+  function tlRunFor(date) {
+    const r = S.running;
+    return r && r.date === date ? { start: r.start, end: Math.min(24, Math.max(r.start + 0.1, new Date().getHours() + new Date().getMinutes() / 60)), project: r.project } : null;
+  }
+  // Límites permitidos para un límite t (fin de A y/o inicio de B) o para mover un tramo entero
+  function tlPlan(date, hd, seg) {
+    const same = tlDayEntries(date);
+    const run = tlRunFor(date);
+    const others = (ex) => same.filter((e) => !ex.includes(e)).concat(run ? [run] : []);
+    if (hd) {
+      const t = +hd.dataset.t;
+      const A = same.find((e) => Math.abs(e.end - t) < EPS), B = same.find((e) => Math.abs(e.start - t) < EPS);
+      const rest = others([A, B].filter(Boolean));
+      let min = A ? A.start + 0.25 : Math.max(0, ...rest.filter((e) => e.end <= t + EPS).map((e) => e.end));
+      let max = B ? B.end - 0.25 : Math.min(24, ...rest.filter((e) => e.start >= t - EPS).map((e) => e.start));
+      return { kind: 'b', t, A, B, min, max, list: same, run };
+    }
+    const e = same.find((x) => x.id === seg.dataset.id);
+    if (!e) return null;
+    const rest = others([e]);
+    const prevEnd = Math.max(0, ...rest.filter((x) => x.end <= e.start + EPS).map((x) => x.end));
+    const nextStart = Math.min(24, ...rest.filter((x) => x.start >= e.end - EPS).map((x) => x.start));
+    return { kind: 'm', e, dmin: prevEnd - e.start, dmax: nextStart - e.end, list: same, run };
+  }
+  function tlPreview(pl, v) {
+    // v: nuevo valor del límite (kind b) o desplazamiento en horas (kind m)
+    return pl.list.map((e) => {
+      if (pl.kind === 'b') {
+        if (e === pl.A) return Object.assign({}, e, { end: v });
+        if (e === pl.B) return Object.assign({}, e, { start: v });
+      } else if (e === pl.e) return Object.assign({}, e, { start: e.start + v, end: e.end + v });
+      return e;
+    });
+  }
+  function tlCommit(pl, v) {
+    const touched = pl.kind === 'b' ? [pl.A, pl.B].filter(Boolean) : [pl.e];
+    const before = touched.map((e) => ({ e, start: e.start, end: e.end }));
+    const next = tlPreview(pl, v);
+    pl.list.forEach((e, i) => { if (touched.includes(e)) { e.start = round2(next[i].start); e.end = round2(next[i].end); } });
+    if (before.every((b) => b.e.start === b.start && b.e.end === b.end)) return;
+    persist(); rerender();
+    const msg = pl.kind === 'b' ? 'Límite movido a ' + hm(v) : 'Tramo movido a ' + hm(pl.e.start) + '–' + hm(pl.e.end);
+    toastUndo(msg, () => { before.forEach((b) => { b.e.start = b.start; b.e.end = b.end; }); persist(); rerender(); });
+  }
+  let TLD = null;
+  function tlDown(ev) {
+    const tl = ev.target.closest && ev.target.closest('.timeline');
+    if (!tl || (ev.button != null && ev.button > 0)) return;
+    let hd = ev.target.closest('.hd');
+    let seg = hd ? null : ev.target.closest('.seg');
+    if (hd) { // con zonas táctiles grandes pueden solaparse: el manejador más cercano al dedo
+      let best = Infinity;
+      tl.querySelectorAll('.hd').forEach((h) => { const r = h.getBoundingClientRect(); const d = Math.abs(r.left + r.width / 2 - ev.clientX); if (d < best) { best = d; hd = h; } });
+      // si el dedo está claramente dentro de un tramo, se mueve el tramo entero
+      const under = document.elementsFromPoint(ev.clientX, ev.clientY).find((el) => el.classList && el.classList.contains('seg'));
+      if (best > 12 && under) { hd = null; seg = under; }
+    }
+    if (!hd && !seg) return;
+    const wrap = tl.closest('.tlwrap');
+    const pl = tlPlan(wrap.dataset.date, hd, seg);
+    if (!pl) return;
+    TLD = { tl, wrap, pl, x0: ev.clientX, w: tl.getBoundingClientRect().width, span: wrap.dataset.t1 - wrap.dataset.t0, moved: false, v: pl.kind === 'b' ? pl.t : 0, seg };
+    try { tl.setPointerCapture(ev.pointerId); } catch (e) { /* nada */ }
+    if (hd) ev.preventDefault();
+  }
+  function tlMove(ev) {
+    if (!TLD) return;
+    const { pl, wrap, tl } = TLD;
+    const dx = ev.clientX - TLD.x0;
+    if (!TLD.moved && Math.abs(dx) < 4) return;
+    TLD.moved = true; ev.preventDefault();
+    const dt = (dx / TLD.w) * TLD.span;
+    const q = (h) => Math.round(h * 4) / 4;
+    const v = pl.kind === 'b' ? Math.min(pl.max, Math.max(pl.min, q(pl.t + dt))) : Math.min(pl.dmax, Math.max(pl.dmin, q(dt)));
+    TLD.v = v;
+    const T0 = +wrap.dataset.t0, T1 = +wrap.dataset.t1;
+    const prev = tlPreview(pl, v);
+    const { inner, labels } = tlInner(prev, pl.run, T0, T1);
+    tl.innerHTML = inner; $('.tlabels', wrap).innerHTML = labels; fitTlLabels();
+    tl.classList.add('dragging');
+    const moved = pl.kind === 'm' ? prev[pl.list.indexOf(pl.e)] : null;
+    const at = pl.kind === 'b' ? v : (moved.start + moved.end) / 2;
+    const bub = $('.tlbub', wrap);
+    bub.textContent = pl.kind === 'b' ? hm(v) : hm(moved.start) + '–' + hm(moved.end);
+    bub.style.left = (((at - T0) / (T1 - T0)) * 100) + '%'; bub.hidden = false;
+  }
+  function tlUp(ev) {
+    if (!TLD) return;
+    const d = TLD; TLD = null;
+    $('.tlbub', d.wrap).hidden = true; d.tl.classList.remove('dragging');
+    if (ev.type === 'pointercancel') { rerender(); return; }
+    if (d.moved) tlCommit(d.pl, d.v);
+    else if (d.seg && d.pl.e) entryDialog(d.pl.e);
+  }
+  function tlKey(ev) {
+    const hd = ev.target.closest && ev.target.closest('.timeline .hd');
+    if (!hd || (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight')) return;
+    ev.preventDefault();
+    const pl = tlPlan(hd.closest('.tlwrap').dataset.date, hd, null);
+    const v = Math.min(pl.max, Math.max(pl.min, pl.t + (ev.key === 'ArrowLeft' ? -0.25 : 0.25)));
+    if (v !== pl.t) { tlCommit(pl, v); const n = document.querySelector(`.timeline .hd[data-t="${round2(v)}"]`); if (n) n.focus(); }
   }
   /* Desplazar: las tareas que empiezan en o después del nuevo tramo se mueven hacia delante, manteniendo duración y huecos */
   function shiftPlan(rec, excludeId) {
@@ -1346,6 +1497,7 @@
 
   // ───────────────────────── Enrutado y eventos ─────────────────────────
   function route() {
+    if (TLD) return; // no redibujar mientras se arrastra la barra del día
     const { path, p } = qs();
     const views = { hoy: viewHoy, semana: viewSemana, proyectos: viewProyectos, ausencias: viewAusencias, analisis: viewAnalisis, ajustes: viewAjustes };
     const v = views[path] || viewHoy;
@@ -1371,6 +1523,7 @@
   }
   function markTruncated() {
     requestAnimationFrame(fitPills);
+    requestAnimationFrame(fitTlLabels);
     requestAnimationFrame(() => document.querySelectorAll(TRUNC).forEach((el) => {
       if (el.scrollWidth > el.clientWidth + 1) { if (!el.title) el.title = el.textContent.trim(); el.classList.add('trunc'); }
       else el.classList.remove('trunc');
@@ -1889,6 +2042,11 @@
     document.addEventListener('input', onInput);
     document.addEventListener('change', onChange);
     document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', tlKey);
+    document.addEventListener('pointerdown', tlDown);
+    document.addEventListener('pointermove', tlMove);
+    document.addEventListener('pointerup', tlUp);
+    document.addEventListener('pointercancel', tlUp);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => markTruncated());
     window.addEventListener('resize', () => { clearTimeout(markTruncated.t); markTruncated.t = setTimeout(markTruncated, 200); });
     window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
