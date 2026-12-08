@@ -88,8 +88,9 @@
   let IDX = null;
   function persist(opts) {
     IDX = null;
+    if (opts && opts.clean) resetBaseline(); else stamp();
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('No se pudo guardar en el navegador: ' + e.message); }
-    if (!(opts && opts.clean)) { dirty = true; maybeAutosave(); }
+    if (!(opts && opts.clean)) { dirty = true; maybeAutosave(); scheduleSync(); }
     updateFileBadge();
   }
 
@@ -260,6 +261,7 @@
   function loadData(obj, name, handle) {
     if (!obj || typeof obj !== 'object' || (!Array.isArray(obj.entries) && !obj.settings)) throw new Error('El archivo no es un registro de Jornada.');
     S = normalize(obj);
+    if (DC.enabled) { DC.enabled = false; saveDC(); setDS('idle', ''); }
     fileHandle = handle || null; fileName = name; dirty = false;
     if (handle) kvSet('file', handle); else kvSet('file', null);
     persist({ clean: true });
@@ -267,6 +269,7 @@
     toast('Abierto: ' + name + ' · ' + S.entries.length + ' registros');
   }
   async function fileOpen() {
+    if (DC.enabled && !confirm('Abrir un archivo sustituye los datos de este dispositivo y desconecta aquí Google Drive. Para unir datos usa «Combinar». ¿Continuar?')) return;
     if (dirty && !confirm('Hay cambios sin guardar en archivo. ¿Abrir otro archivo de todos modos? (Los datos actuales se sustituirán)')) return;
     if (hasFS) {
       try {
@@ -340,6 +343,7 @@
         const n = defaults();
         if (keepS) n.settings = S.settings;
         if (keepP) { n.projects = Object.assign({}, S.projects); for (const p of projectNames()) n.projects[p.name] = n.projects[p.name] || {}; }
+        if (DC.enabled) { DC.enabled = false; saveDC(); setDS('idle', ''); }
         S = n; fileHandle = null; fileName = null; kvSet('file', null);
         persist({ clean: true }); dirty = false; updateFileBadge();
         closeDialog(); go('#/hoy'); toast('Registro nuevo creado');
@@ -542,7 +546,7 @@
         <nav class="nav" aria-label="Secciones">${nav}</nav>
         <div class="stat"><span class="upper">Bolsa de horas ${y}</span><span class="big num ${signCls(st.bolsa)}">${sg(st.bolsa, 1)}</span><span class="small muted">Jornada: ${fnum(curJornada(), 2)} h/día · <a href="#/ajustes">Ajustes</a></span></div>
         <div class="stat"><span class="upper">Vacaciones ${y}</span><span class="big num">${fnum(vu.n, 1)} <span style="font-family:var(--sans);font-size:15px;font-weight:400;color:var(--stone)">de ${vt} días</span></span><a class="small" href="#/ausencias">Ver ausencias</a></div>
-        <div class="stat"><span class="upper">Archivo</span><span class="small" data-filebadge></span>
+        <div class="stat"><span class="upper">Archivo</span><span class="small" data-filebadge></span><span class="small" data-drivebadge></span><button class="btn sm moss" data-act="drive-connect" data-driveconnect hidden>Conectar con Drive</button>
           <div class="row" style="gap:6px"><button class="btn sm" data-act="file-new">Nuevo</button><button class="btn sm" data-act="file-open">Abrir</button><button class="btn sm primary" data-act="file-save">Guardar</button><button class="btn sm ghost" data-act="file-merge" title="Une los datos de otro archivo con los actuales">Combinar…</button></div>
         </div>
       </aside>
@@ -643,6 +647,7 @@
         </div>
       </div>
 
+      <div class="note row between" data-driveconnect hidden><span>Google Drive está desconectado en este dispositivo: conéctalo para traer los últimos cambios.</span><button class="btn sm moss" data-act="drive-connect">Conectar</button></div>
       <div class="grid">
         <div class="card"><span class="small muted">Registrado ${date === todayISO() ? 'hoy' : 'este día'}</span><span class="val num">${fh(x.worked)} <small>de ${fh(x.expected)}</small></span><div class="bar"><i style="width:${prog}%"></i></div></div>
         <div class="card"><span class="small muted">Bolsa del día</span><span class="val num ${signCls(x.bolsa)}">${x.has ? sg(x.bolsa) : '—'}</span><span class="small muted">${x.fullAbs ? 'Ausencia: no resta' : !isWeekday(date) ? 'Fin de semana: todo suma' : 'Trabajado − jornada de ' + fh(jornadaFor(date))}</span></div>
@@ -1216,6 +1221,7 @@
           <div class="row"><input class="input" id="newabs" placeholder="Nuevo tipo (p. ej. Formación)" style="max-width:260px"><button class="btn sm" data-act="abs-type-add">Añadir</button></div>
         </div>
       </div>
+      ${driveCard()}
       <div class="grid2">
         <div class="card pad"><h2>Archivo</h2>
           <span class="small muted">Cada cambio se guarda al instante en este navegador, también el cronómetro en marcha y lo que estés escribiendo, así que nada se pierde si cierras la app. Además puedes guardarlo todo (registros, ausencias, proyectos y ajustes) en el archivo .json que elijas. Úsalo como copia de seguridad o para pasar los datos a otro equipo.</span>
@@ -1247,7 +1253,7 @@
     const focusId = document.activeElement && document.activeElement.id;
     $('#app').innerHTML = frame(active, v(p));
     document.title = (NAV.find((n) => n[0] === active) || NAV[0])[1] + ' · Jornada';
-    updateFileBadge();
+    updateFileBadge(); updateDriveBadge();
     if (route.keepScroll) { window.scrollTo(0, scrollY); route.keepScroll = false; if (focusId && document.getElementById(focusId)) document.getElementById(focusId).focus(); }
   }
   function rerender() { route.keepScroll = true; route(); }
@@ -1259,8 +1265,12 @@
     if (!b || b.tagName === 'INPUT' || b.tagName === 'SELECT' || b.tagName === 'TEXTAREA') return;
     const act = b.getAttribute('data-act');
     const id = b.getAttribute('data-id');
+    if (DC.enabled && !tokenOk() && clientId() && driveOrigin() && !/^drive-/.test(act) && Date.now() - lastAutoAuth > 300000) {
+      lastAutoAuth = Date.now(); requestToken(false).then(() => { updateDriveBadge(); syncNow(); }).catch(() => {});
+    }
     const date = qs().p.get('d') || todayISO();
     const A = {
+      'drive-connect': driveConnect, 'drive-sync'() { syncNow({ toast: true }); }, 'drive-off': driveDisconnect, 'drive-folder': drivePickFolder, 'drive-backups': driveBackupsDialog,
       'file-new': fileNew, 'file-open': fileOpen, 'file-merge': fileMerge, 'file-save': fileSave, 'file-saveas': fileSaveAs,
       add() {
         const s = roundH(toH(form.start)), e = roundH(toH(form.end));
@@ -1353,6 +1363,7 @@
       reset() { if (!confirm('¿Volver a jornada de 8 h, 22 días de vacaciones y horario 9–14 / 15:30–18:30?')) return; const d = defaults().settings; Object.assign(S.settings, { jornada: d.jornada, vacDays: 22, vacByYear: {}, horario: d.horario }); persist(); rerender(); toast('Ajustes restablecidos'); },
       wipe() {
         if (!confirm('Se borrarán TODOS los registros, ausencias y ajustes guardados en este navegador. Tu archivo .json, si lo tienes, no se toca. ¿Continuar?')) return;
+        if (DC.enabled) { DC.enabled = false; saveDC(); }
         S = defaults(); fileHandle = null; fileName = null; kvSet('file', null); persist({ clean: true }); dirty = false; go('#/hoy');
       }
     };
@@ -1374,6 +1385,8 @@
       if (f === 'start' || f === 'end') { const s = toH(form.start), e = toH(form.end); const d = $('#fdur'); if (d) d.textContent = e > s ? fh(e - s) : ''; }
       return;
     }
+    const dck = el.getAttribute('data-dc');
+    if (dck) { DC[dck] = el.value.trim(); saveDC(); if (dck === 'clientId') tokenClient = null; return; }
     const act = el.getAttribute('data-act');
     if (act === 'proj-search') { clearTimeout(onInput.t); onInput.t = setTimeout(() => { const { p } = qs(); p.set('q', el.value); history.replaceState(null, '', '#/proyectos?' + p.toString()); rerender(); const s = $('[data-act="proj-search"]'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }, 250); }
   }
@@ -1405,6 +1418,341 @@
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') { ev.preventDefault(); fileSave(); }
   }
 
+  // ───────────────────────── Sincronización: marcas de cambio ─────────────────────────
+  /* Cada registro lleva «mt» (última modificación). Los borrados quedan como marcas en S.deleted.
+     Las marcas se ponen solas en persist() comparando con el estado anterior. */
+  let SIG = null;
+  const sigOf = (o) => { const c = Object.assign({}, o); delete c.mt; return JSON.stringify(c); };
+  function stamp(baselineOnly) {
+    const now = Date.now();
+    if (!S.deleted || typeof S.deleted !== 'object') S.deleted = {};
+    if (!S.meta || typeof S.meta !== 'object') S.meta = {};
+    const cur = new Map();
+    const touch = (k, sg, setMt) => { cur.set(k, sg); if (!baselineOnly && SIG && SIG.get(k) !== sg) setMt(now); };
+    for (const e of S.entries) touch('e:' + e.id, sigOf(e), (t) => { e.mt = t; });
+    for (const a of S.absences) touch('a:' + a.id, sigOf(a), (t) => { a.mt = t; });
+    for (const [n, m] of Object.entries(S.projects)) touch('p:' + n, sigOf(m || {}), (t) => { S.projects[n] = Object.assign({}, m, { mt: t }); });
+    touch('s', JSON.stringify(S.settings), (t) => { S.meta.settingsMt = t; });
+    touch('r', JSON.stringify(S.running), (t) => { S.meta.runningMt = t; });
+    if (!baselineOnly && SIG) for (const k of SIG.keys()) if (!cur.has(k) && /^[eap]:/.test(k)) S.deleted[k] = now;
+    // los registros recuperados («deshacer») anulan su marca de borrado
+    for (const k of cur.keys()) if (S.deleted[k] && SIG && !SIG.has(k)) delete S.deleted[k];
+    SIG = cur;
+  }
+  const resetBaseline = () => { SIG = null; stamp(true); };
+
+  function mergeStates(L, R) {
+    const out = Object.assign({}, L);
+    const del = Object.assign({}, L.deleted || {});
+    for (const [k, t] of Object.entries(R.deleted || {})) if (!del[k] || t > del[k]) del[k] = t;
+    const pick = (a, b, pref) => {
+      const m = new Map();
+      for (const x of a) m.set(x.id, x);
+      for (const x of b) { const y = m.get(x.id); if (!y || (x.mt || 0) > (y.mt || 0)) m.set(x.id, x); }
+      return [...m.values()].filter((x) => !(del[pref + x.id] && del[pref + x.id] >= (x.mt || 0)));
+    };
+    out.entries = pick(L.entries || [], R.entries || [], 'e:');
+    out.absences = pick(L.absences || [], R.absences || [], 'a:');
+    const pr = Object.assign({}, L.projects || {});
+    for (const [n, m] of Object.entries(R.projects || {})) if (!pr[n] || ((m && m.mt) || 0) > ((pr[n] && pr[n].mt) || 0)) pr[n] = m;
+    for (const n of Object.keys(pr)) if (del['p:' + n] && del['p:' + n] >= ((pr[n] && pr[n].mt) || 0)) delete pr[n];
+    out.projects = pr;
+    const lm = L.meta || {}, rm = R.meta || {};
+    out.meta = Object.assign({}, lm);
+    if ((rm.settingsMt || 0) > (lm.settingsMt || 0)) { out.settings = R.settings; out.meta.settingsMt = rm.settingsMt; }
+    if ((rm.runningMt || 0) > (lm.runningMt || 0)) { out.running = R.running || null; out.meta.runningMt = rm.runningMt; }
+    const old = Date.now() - 180 * 864e5;
+    for (const k of Object.keys(del)) if (del[k] < old) delete del[k];
+    out.deleted = del;
+    return out;
+  }
+  const stateSig = (st) => JSON.stringify([
+    (st.entries || []).map((e) => e.id + (e.mt || 0)).sort(), (st.absences || []).map((a) => a.id + (a.mt || 0)).sort(),
+    Object.keys(st.deleted || {}).length, (st.meta || {}).settingsMt || 0, (st.meta || {}).runningMt || 0,
+    Object.entries(st.projects || {}).map(([n, m]) => n + ((m && m.mt) || 0)).sort()
+  ]);
+
+  // ───────────────────────── Google Drive ─────────────────────────
+  const DEFAULT_CLIENT_ID = ''; // se rellena con el ID de cliente de Google (no es secreto)
+  const DRIVE_KEY = 'jornada.drive.v1', TOKEN_KEY = 'jornada.drive.token';
+  const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+  const API = 'https://www.googleapis.com/drive/v3', UP = 'https://www.googleapis.com/upload/drive/v3';
+  const FOLDER_MIME = 'application/vnd.google-apps.folder';
+  const DATA_NAME = 'jornada-datos.json';
+  let DC = (() => { try { return JSON.parse(localStorage.getItem(DRIVE_KEY) || '{}'); } catch (e) { return {}; } })();
+  const saveDC = () => { try { localStorage.setItem(DRIVE_KEY, JSON.stringify(DC)); } catch (e) { /* nada */ } };
+  const clientId = () => (DC.clientId || DEFAULT_CLIENT_ID || '').trim();
+  let TOK = (() => { try { return JSON.parse(localStorage.getItem(TOKEN_KEY) || 'null'); } catch (e) { return null; } })();
+  const tokenOk = () => !!(TOK && TOK.t && TOK.exp > Date.now());
+  const driveOrigin = () => location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  let DS = { state: 'idle', msg: '' }, syncing = false, syncAgain = false, syncTimer = null, lastAutoAuth = 0;
+
+  function loadScript(src) {
+    return new Promise((res, rej) => {
+      if (document.querySelector('script[src="' + src + '"]')) { const w = () => res(); return setTimeout(w, 50); }
+      const s = document.createElement('script'); s.src = src; s.async = true; s.onload = () => res(); s.onerror = () => rej(new Error('No se pudo cargar ' + src));
+      document.head.appendChild(s);
+    });
+  }
+  let tokenClient = null, tokenWaiters = [];
+  async function ensureTokenClient() {
+    if (tokenClient) return tokenClient;
+    await loadScript('https://accounts.google.com/gsi/client');
+    for (let i = 0; i < 40 && !(window.google && google.accounts && google.accounts.oauth2); i++) await new Promise((r) => setTimeout(r, 100));
+    tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: clientId(), scope: SCOPE,
+      callback: (resp) => {
+        const ws = tokenWaiters; tokenWaiters = [];
+        if (resp && resp.access_token) {
+          TOK = { t: resp.access_token, exp: Date.now() + ((+resp.expires_in || 3600) - 120) * 1000 };
+          try { localStorage.setItem(TOKEN_KEY, JSON.stringify(TOK)); } catch (e) { /* nada */ }
+          ws.forEach((w) => w.res());
+        } else ws.forEach((w) => w.rej(new Error((resp && resp.error) || 'Sin permiso')));
+      },
+      error_callback: (err) => { const ws = tokenWaiters; tokenWaiters = []; ws.forEach((w) => w.rej(new Error(err && err.type === 'popup_failed_to_open' ? 'El navegador bloqueó la ventana de Google' : (err && err.message) || 'Conexión cancelada'))); }
+    });
+    return tokenClient;
+  }
+  async function requestToken(interactive) {
+    const tc = await ensureTokenClient();
+    return new Promise((res, rej) => {
+      tokenWaiters.push({ res, rej });
+      tc.requestAccessToken({ prompt: interactive && !DC.connectedOnce ? 'consent' : '', hint: DC.email || undefined });
+    });
+  }
+  async function gfetch(url, opts) {
+    if (!tokenOk()) throw new Error('auth');
+    const o = Object.assign({}, opts || {});
+    o.headers = Object.assign({ Authorization: 'Bearer ' + TOK.t }, o.headers || {});
+    const r = await fetch(url, o);
+    if (r.status === 401) { TOK = null; localStorage.removeItem(TOKEN_KEY); throw new Error('auth'); }
+    if (!r.ok) { let m = r.status + ''; try { const j = await r.json(); m = (j.error && j.error.message) || m; } catch (e) { /* nada */ } throw new Error('Drive: ' + m); }
+    return r;
+  }
+  const q = (s) => encodeURIComponent(s);
+  async function gList(query, fields) {
+    const r = await gfetch(API + '/files?spaces=drive&pageSize=200&q=' + q(query + ' and trashed=false') + '&fields=' + q('files(' + (fields || 'id,name,parents,modifiedTime,version,appProperties,size') + ')') + '&orderBy=modifiedTime desc');
+    return (await r.json()).files || [];
+  }
+  async function gMeta(id) { return (await gfetch(API + '/files/' + id + '?fields=id,name,parents,version,modifiedTime,trashed')).json(); }
+  async function gCreate(name, parent, content, props, mime) {
+    const meta = { name, parents: parent ? [parent] : undefined, appProperties: props || undefined, mimeType: mime || 'application/json' };
+    if (mime === FOLDER_MIME) return (await gfetch(API + '/files?fields=id,name', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(meta) })).json();
+    const b = 'jornada' + Math.random().toString(36).slice(2);
+    const body = '--' + b + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + b + '\r\nContent-Type: application/json\r\n\r\n' + content + '\r\n--' + b + '--';
+    return (await gfetch(UP + '/files?uploadType=multipart&fields=id,name,version,parents', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body })).json();
+  }
+  async function gUpdate(id, content) { return (await gfetch(UP + '/files/' + id + '?uploadType=media&fields=id,version', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: content })).json(); }
+  async function gDownload(id) { return (await gfetch(API + '/files/' + id + '?alt=media')).json(); }
+  async function gMove(id, from, to) { return (await gfetch(API + '/files/' + id + '?addParents=' + to + (from ? '&removeParents=' + from : '') + '&fields=id,parents', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json(); }
+  async function gDelete(id) { await gfetch(API + '/files/' + id, { method: 'DELETE' }); }
+
+  async function ensureFolder() {
+    if (DC.folderId) { try { const m = await gMeta(DC.folderId); if (!m.trashed) return DC.folderId; } catch (e) { if (e.message === 'auth') throw e; } DC.folderId = null; }
+    const data = await gList("appProperties has { key='jornada' and value='data' }");
+    if (data.length && data[0].parents) { DC.folderId = data[0].parents[0]; DC.fileId = data[0].id; }
+    else {
+      const f = await gList("appProperties has { key='jornada' and value='root' } and mimeType='" + FOLDER_MIME + "'");
+      DC.folderId = f.length ? f[0].id : (await gCreate('Jornada', null, null, { jornada: 'root' }, FOLDER_MIME)).id;
+    }
+    if (!DC.folderName) { try { DC.folderName = (await gMeta(DC.folderId)).name; } catch (e) { DC.folderName = 'Jornada'; } }
+    saveDC();
+    return DC.folderId;
+  }
+  async function findDataFile() {
+    if (DC.fileId) { try { const m = await gMeta(DC.fileId); if (!m.trashed) return m; } catch (e) { if (e.message === 'auth') throw e; } }
+    const f = await gList("appProperties has { key='jornada' and value='data' }");
+    return f.length ? f[0] : null;
+  }
+  async function backupFolder() {
+    const f = await gList("appProperties has { key='jornada' and value='backups' } and '" + DC.folderId + "' in parents");
+    if (f.length) return f[0].id;
+    const any = await gList("appProperties has { key='jornada' and value='backups' }");
+    if (any.length) { await gMove(any[0].id, any[0].parents && any[0].parents[0], DC.folderId); return any[0].id; }
+    return (await gCreate('Copias', DC.folderId, null, { jornada: 'backups' }, FOLDER_MIME)).id;
+  }
+  async function listBackups() {
+    const f = await gList("appProperties has { key='jornada' and value='backup' }", 'id,name,appProperties,size,modifiedTime');
+    return f.map((x) => ({ id: x.id, day: (x.appProperties && x.appProperties.day) || x.name.replace(/\D/g, '').replace(/^(\d{4})(\d{2})(\d{2}).*/, '$1-$2-$3'), size: +x.size || 0 })).sort((a, b) => (a.day < b.day ? 1 : -1));
+  }
+  async function maybeBackup(content) {
+    const today = todayISO();
+    if (DC.lastBackup === today) return;
+    const bf = await backupFolder();
+    await gCreate('jornada-' + today + '.json', bf, content, { jornada: 'backup', day: today });
+    DC.lastBackup = today; saveDC();
+    // conservar las de los últimos 30 días y la primera de cada mes
+    const all = await listBackups();
+    const firstOfMonth = new Map();
+    for (const b of all) { const m = b.day.slice(0, 7); if (!firstOfMonth.has(m) || b.day < firstOfMonth.get(m).day) firstOfMonth.set(m, b); }
+    const limit = addDays(today, -30);
+    const seen = new Set();
+    for (const b of all) {
+      const keep = b.day >= limit || firstOfMonth.get(b.day.slice(0, 7)) === b;
+      if (!keep || seen.has(b.day)) { try { await gDelete(b.id); } catch (e) { /* se reintentará otro día */ } }
+      seen.add(b.day);
+    }
+  }
+  function applyMerged(merged) {
+    const before = stateSig(S);
+    S = normalize(merged);
+    S.deleted = merged.deleted || {}; S.meta = merged.meta || {};
+    resetBaseline();
+    IDX = null;
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* nada */ }
+    if (stateSig(S) !== before) { form = null; rerender(); }
+  }
+  async function syncNow(opts) {
+    if (!DC.enabled || !clientId()) return;
+    if (!tokenOk()) { setDS('off', 'Pulsa «Conectar» para sincronizar'); return; }
+    if (syncing) { syncAgain = true; return; }
+    syncing = true; setDS('busy', 'Sincronizando…');
+    try {
+      await ensureFolder();
+      let file = await findDataFile();
+      let content = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (!file) { content = snapshot(); file = await gCreate(DATA_NAME, DC.folderId, content, { jornada: 'data' }); break; }
+        const v1 = (await gMeta(file.id)).version;
+        const remote = await gDownload(file.id);
+        const merged = mergeStates(S, Object.assign({ deleted: {}, meta: {} }, remote));
+        applyMerged(merged);
+        content = snapshot();
+        if (stateSig(remote) === stateSig(S)) break; // Drive ya está al día
+        const v2 = (await gMeta(file.id)).version;
+        if (v2 !== v1) continue; // otro dispositivo guardó a la vez: fusionar de nuevo
+        await gUpdate(file.id, content);
+        break;
+      }
+      DC.fileId = file.id; DC.lastSync = Date.now(); DC.pending = false; saveDC();
+      setDS('ok', 'Sincronizado ' + hm(new Date().getHours() + new Date().getMinutes() / 60));
+      try { await maybeBackup(content || snapshot()); } catch (e) { console.warn('copia', e); }
+      if (opts && opts.toast) toast('Sincronizado con Google Drive');
+    } catch (e) {
+      DC.pending = true; saveDC();
+      if (e.message === 'auth') setDS('off', 'Sesión de Google caducada: pulsa «Conectar»');
+      else if (!navigator.onLine) setDS('offline', 'Sin conexión: se sincronizará al volver');
+      else setDS('error', e.message);
+      if (opts && opts.toast) toast(DS.msg);
+    } finally {
+      syncing = false;
+      if (syncAgain) { syncAgain = false; setTimeout(() => syncNow(), 800); }
+    }
+  }
+  function scheduleSync() { if (!DC.enabled) return; DC.pending = true; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), 2500); }
+  function setDS(state, msg) { DS = { state, msg }; updateDriveBadge(); }
+  function driveLine() {
+    if (!DC.enabled) return '';
+    const cls = DS.state === 'error' || DS.state === 'off' ? 'neg' : DS.state === 'ok' ? 'pos' : 'muted';
+    return `<span class="${cls}">Drive: ${esc(DS.msg || (tokenOk() ? 'conectado' : 'sin conectar'))}</span>`;
+  }
+  function updateDriveBadge() {
+    document.querySelectorAll('[data-drivebadge]').forEach((el) => { el.innerHTML = driveLine(); });
+    document.querySelectorAll('[data-driveconnect]').forEach((el) => { el.hidden = !(DC.enabled && !tokenOk()); });
+  }
+  async function driveConnect() {
+    if (!driveOrigin()) { toast('Abre la app desde https://joluselo.github.io/Jornada/ para usar Google Drive'); return; }
+    if (!clientId()) { toast('Primero pega el ID de cliente de Google en Ajustes'); go('#/ajustes'); return; }
+    try {
+      setDS('busy', 'Conectando con Google…');
+      await requestToken(true);
+      DC.enabled = true; DC.connectedOnce = true; saveDC();
+      try { const r = await gfetch(API + '/about?fields=user(emailAddress)'); DC.email = (await r.json()).user.emailAddress; saveDC(); } catch (e) { /* opcional */ }
+      await syncNow({ toast: true });
+      rerender();
+    } catch (e) { setDS('off', e.message); toast('No se pudo conectar: ' + e.message); }
+  }
+  function driveDisconnect() {
+    try { if (TOK && window.google && google.accounts) google.accounts.oauth2.revoke(TOK.t, () => {}); } catch (e) { /* nada */ }
+    TOK = null; localStorage.removeItem(TOKEN_KEY);
+    DC.enabled = false; saveDC(); setDS('idle', ''); rerender(); toast('Google Drive desconectado en este dispositivo');
+  }
+  async function drivePickFolder() {
+    if (!DC.apiKey || !DC.appId) { toast('Para elegir carpeta, añade la clave de API y el número de proyecto'); return; }
+    if (!tokenOk()) { await driveConnect(); if (!tokenOk()) return; }
+    try {
+      await loadScript('https://apis.google.com/js/api.js');
+      await new Promise((r) => gapi.load('picker', r));
+      const view = new google.picker.DocsView(google.picker.ViewId.FOLDERS).setSelectFolderEnabled(true).setIncludeFolders(true).setMimeTypes(FOLDER_MIME);
+      const picker = new google.picker.PickerBuilder().setLocale('es').setTitle('Elige la carpeta para Jornada').addView(view)
+        .setOAuthToken(TOK.t).setDeveloperKey(DC.apiKey).setAppId(DC.appId)
+        .setCallback(async (d) => {
+          if (d.action !== google.picker.Action.PICKED) return;
+          const f = d.docs[0];
+          try {
+            setDS('busy', 'Moviendo a ' + f.name + '…');
+            const old = DC.folderId;
+            const file = await findDataFile();
+            if (file) await gMove(file.id, file.parents && file.parents[0], f.id);
+            const bf = await gList("appProperties has { key='jornada' and value='backups' }");
+            for (const b of bf) await gMove(b.id, b.parents && b.parents[0], f.id);
+            DC.folderId = f.id; DC.folderName = f.name; saveDC();
+            setDS('ok', 'Carpeta: ' + f.name); rerender(); toast('Los datos y las copias están ahora en «' + f.name + '»' + (old ? '' : ''));
+          } catch (e) { setDS('error', e.message); toast(e.message); }
+        }).build();
+      picker.setVisible(true);
+    } catch (e) { toast('No se pudo abrir el selector: ' + e.message); }
+  }
+  async function driveBackupsDialog() {
+    if (!tokenOk()) { await driveConnect(); if (!tokenOk()) return; }
+    let list = [];
+    try { list = await listBackups(); } catch (e) { toast(e.message); return; }
+    openDialog(`<h2>Copias en Google Drive</h2>
+      <p class="small muted">Se guarda una copia al día. Se conservan las de los últimos 30 días y la primera de cada mes.</p>
+      ${list.length ? `<div class="scroll" style="max-height:360px;overflow-y:auto"><table class="tbl compact"><tbody>${list.map((b) => `<tr><td>${DIAS3[dow(b.day)]} ${shortDate(b.day)} ${b.day.slice(0, 4)}</td><td class="r small muted">${Math.round(b.size / 1024)} KB</td><td class="r"><button class="btn sm" data-restore="${b.id}" data-day="${b.day}">Restaurar</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Aún no hay copias.</div>'}
+      <div class="row end" style="margin-top:16px"><button class="btn ghost" data-close>Cerrar</button></div>`,
+    (dlg) => {
+      dlg.querySelectorAll('[data-restore]').forEach((btn) => {
+        btn.onclick = async () => {
+          const day = btn.getAttribute('data-day');
+          if (!confirm('Se sustituirán todos los datos por la copia del ' + shortDate(day) + ' ' + day.slice(0, 4) + ', también en tus otros dispositivos. Antes se guarda una copia de lo actual. ¿Continuar?')) return;
+          try {
+            const bf = await backupFolder();
+            await gCreate('jornada-antes-de-restaurar-' + new Date().toISOString().slice(0, 16).replace(':', '') + '.json', bf, snapshot(), { jornada: 'prerestore' });
+            const data = await gDownload(btn.getAttribute('data-restore'));
+            restoreFrom(data);
+            closeDialog(); await syncNow({ toast: false }); toast('Restaurada la copia del ' + shortDate(day));
+          } catch (e) { toast('No se pudo restaurar: ' + e.message); }
+        };
+      });
+    });
+  }
+  /* Restaurar: la copia pasa a ser lo más reciente y lo que no estaba en ella se marca como borrado */
+  function restoreFrom(data) {
+    const now = Date.now();
+    const back = normalize(data);
+    const keep = new Set([...back.entries.map((e) => 'e:' + e.id), ...back.absences.map((a) => 'a:' + a.id), ...Object.keys(back.projects).map((n) => 'p:' + n)]);
+    const del = Object.assign({}, S.deleted || {});
+    for (const e of S.entries) if (!keep.has('e:' + e.id)) del['e:' + e.id] = now;
+    for (const a of S.absences) if (!keep.has('a:' + a.id)) del['a:' + a.id] = now;
+    for (const n of Object.keys(S.projects)) if (!keep.has('p:' + n)) del['p:' + n] = now;
+    for (const k of keep) delete del[k];
+    back.entries.forEach((e) => { e.mt = now; }); back.absences.forEach((a) => { a.mt = now; });
+    for (const n of Object.keys(back.projects)) back.projects[n] = Object.assign({}, back.projects[n], { mt: now });
+    back.deleted = del; back.meta = { settingsMt: now, runningMt: now };
+    applyMerged(back);
+  }
+  function driveCard() {
+    const s = DC;
+    const origin = driveOrigin();
+    return `<div class="card pad"><div class="row between"><h2>Google Drive</h2><span class="small" data-drivebadge>${driveLine()}</span></div>
+      <span class="small muted">Sincroniza tus datos entre el ordenador y el móvil a través de tu Google Drive. La app solo puede ver los archivos que crea ella. Funciona sin conexión y se pone al día al volver.</span>
+      ${origin ? '' : '<div class="note">Para usar Google Drive, abre la app desde <a href="https://joluselo.github.io/Jornada/">joluselo.github.io/Jornada</a> (no funciona abriendo el archivo del ordenador).</div>'}
+      ${DC.enabled ? `
+        <div class="note">Cuenta: <strong>${esc(s.email || '—')}</strong><br>Carpeta: <strong>${esc(s.folderName || 'Jornada')}</strong> · archivo ${DATA_NAME} y subcarpeta Copias${s.lastSync ? '<br>Última sincronización: ' + shortDate(iso(new Date(s.lastSync))) + ' ' + hm(new Date(s.lastSync).getHours() + new Date(s.lastSync).getMinutes() / 60) : ''}</div>
+        <div class="row">${tokenOk() ? '<button class="btn primary" data-act="drive-sync">Sincronizar ahora</button>' : '<button class="btn primary" data-act="drive-connect">Conectar</button>'}<button class="btn" data-act="drive-folder" ${s.apiKey && s.appId ? '' : 'disabled title="Necesita clave de API y número de proyecto"'}>Cambiar carpeta…</button><button class="btn" data-act="drive-backups">Copias y restaurar…</button><button class="btn ghost" data-act="drive-off">Desconectar</button></div>`
+      : `<div class="row"><button class="btn primary" data-act="drive-connect" ${origin ? '' : 'disabled'}>Conectar con Google Drive</button></div>`}
+      <details ${clientId() ? '' : 'open'}><summary class="small" style="cursor:pointer;min-height:32px">Configuración de Google (una vez)</summary>
+        <div class="fields" style="margin-top:8px">
+          <div class="field wide"><label for="g-cid">ID de cliente OAuth</label><input class="input" id="g-cid" data-dc="clientId" value="${esc(s.clientId || DEFAULT_CLIENT_ID)}" placeholder="…apps.googleusercontent.com" autocomplete="off"></div>
+          <div class="field"><label for="g-key">Clave de API (para elegir carpeta)</label><input class="input" id="g-key" data-dc="apiKey" value="${esc(s.apiKey || '')}" autocomplete="off"></div>
+          <div class="field"><label for="g-app">Número de proyecto</label><input class="input" id="g-app" data-dc="appId" value="${esc(s.appId || '')}" inputmode="numeric" autocomplete="off"></div>
+        </div>
+        <span class="xs muted">Estos datos se guardan solo en este dispositivo y no son secretos.</span>
+      </details>
+    </div>`;
+  }
+
   // ───────────────────────── Arranque ─────────────────────────
   async function init() {
     document.addEventListener('click', onClick);
@@ -1412,12 +1760,17 @@
     document.addEventListener('change', onChange);
     document.addEventListener('keydown', onKey);
     window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
-    window.addEventListener('storage', (e) => { if (e.key === KEY) { S = load(); IDX = null; rerender(); } });
+    window.addEventListener('storage', (e) => { if (e.key === KEY) { S = load(); IDX = null; resetBaseline(); rerender(); } });
     if (hasFS) {
       const h = await kvGet('file');
       if (h && h.name) { fileHandle = h; fileName = h.name; }
     }
+    resetBaseline();
     route();
+    if (DC.enabled) { if (tokenOk()) syncNow(); else setDS('off', 'Pulsa «Conectar» para sincronizar'); }
+    window.addEventListener('online', () => syncNow());
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); else if (DC.pending) syncNow(); });
+    setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, 120000);
     setInterval(() => {
       const c = $('#clock');
       if (c && S.running) c.textContent = dur((Date.now() - new Date(S.running.startTs).getTime()) / 36e5);
@@ -1434,6 +1787,6 @@
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
   }
   // expuesto para pruebas
-  window.Jornada = { parseExcel, mergeData, get state() { return S; }, day, yearStats, vacUsed };
+  window.Jornada = { parseExcel, mergeData, mergeStates, restoreFrom, syncNow, _dc: () => DC, _setTok: (t) => { TOK = t; }, get state() { return S; }, day, yearStats, vacUsed };
   init();
 })();
