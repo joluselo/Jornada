@@ -1269,7 +1269,18 @@
   }
   // Texto recortado con «…»: el título muestra el texto completo; un toque lo despliega
   const TRUNC = '.tbl td, .tbl th, .ell, .entry .sub, .entry .p span, .grid>.card>span.small, .chip';
+  // Etiquetas de ausencia en la tira de días: reducir la letra si no caben (texto ampliado del sistema)
+  function fitPills() {
+    document.querySelectorAll('.wd .pill').forEach((p) => {
+      p.style.fontSize = ''; p.textContent = p.dataset.full || p.textContent; p.dataset.full = p.textContent;
+      const box = p.parentElement.clientWidth;
+      let fs = parseFloat(getComputedStyle(p).fontSize);
+      while (p.scrollWidth > box && fs > 6) { fs -= 0.5; p.style.fontSize = fs + 'px'; }
+      if (p.scrollWidth > box) p.textContent = p.dataset.full.slice(0, 2);
+    });
+  }
   function markTruncated() {
+    requestAnimationFrame(fitPills);
     requestAnimationFrame(() => document.querySelectorAll(TRUNC).forEach((el) => {
       if (el.scrollWidth > el.clientWidth + 1) { if (!el.title) el.title = el.textContent.trim(); el.classList.add('trunc'); }
       else el.classList.remove('trunc');
