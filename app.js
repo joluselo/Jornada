@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '20';
+  const APP_VERSION = '21';
   // ───────────────────────── Utilidades ─────────────────────────
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -68,7 +68,7 @@
         round: 15, timerMax: 6,
         autosave: true
       },
-      entries: [], absences: [], adjustments: [], projects: {}, running: null
+      entries: [], absences: [], adjustments: [], searches: [], projects: {}, running: null
     };
   }
   let S = load();
@@ -92,6 +92,7 @@
     out.entries = Array.isArray(d.entries) ? d.entries : [];
     out.absences = Array.isArray(d.absences) ? d.absences : [];
     out.adjustments = Array.isArray(d.adjustments) ? d.adjustments : [];
+    out.searches = Array.isArray(d.searches) ? d.searches : [];
     for (const t of DEFAULT_ABS) if (!out.settings.absTypes.some((x) => x.name === t.name)) out.settings.absTypes.push(Object.assign({}, t));
     out.projects = d.projects && typeof d.projects === 'object' ? d.projects : {};
     return out;
@@ -327,6 +328,8 @@
     const kj = (j) => j.date + '|' + j.hours + '|' + (j.reason || '');
     const haveJ = new Set((S.adjustments || []).map(kj));
     for (const j of obj.adjustments || []) { if (!j || !j.date || haveJ.has(kj(j))) continue; S.adjustments.push(Object.assign({}, j, { id: uid() })); haveJ.add(kj(j)); addA++; }
+    if (!Array.isArray(S.searches)) S.searches = [];
+    for (const q of obj.searches || []) if (q && q.name && !S.searches.some((x) => x.name === q.name)) S.searches.push(Object.assign({}, q, { id: uid() }));
     let addP = 0;
     for (const [n, meta] of Object.entries(obj.projects || {})) { if (!S.projects[n]) { S.projects[n] = meta; addP++; } }
     if (!S.running && obj.running) S.running = obj.running;
@@ -493,8 +496,13 @@
   }
 
   function exportCSV(from, to, name) {
+    const rows = exportRows(from, to, false);
+    const csv = '\uFEFF' + rows.map((r) => r.map((c) => { const s = String(c); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(';')).join('\r\n');
+    download(name, csv, 'text/csv;charset=utf-8');
+  }
+  function exportRows(from, to, numeric) {
     const rows = [['Fecha', 'Día', 'Hora inicio', 'Hora fin', 'Horas', 'Proyecto', 'Tipo de tarea', 'Notas', 'Bolsa']];
-    const n = (x) => (x == null ? '' : String(round2(x)).replace('.', ','));
+    const n = (x) => (x == null ? '' : numeric ? round2(x) : String(round2(x)).replace('.', ','));
     for (let d = from; d <= to; d = addDays(d, 1)) {
       const x = day(d);
       if (!x.has && !x.adjH) continue;
@@ -505,8 +513,7 @@
       lines[lines.length - 1][8] = n(x.bolsa);
       rows.push(...lines);
     }
-    const csv = '﻿' + rows.map((r) => r.map((c) => { const s = String(c); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(';')).join('\r\n');
-    download(name, csv, 'text/csv;charset=utf-8');
+    return rows;
   }
 
   // ───────────────────────── UI genérica ─────────────────────────
@@ -1243,7 +1250,7 @@
     const days = new Set(es.map((e) => e.date));
     return `
       <div class="head"><div><p class="eyebrow"><a href="#/proyectos">← Proyectos</a></p><h1 style="display:flex;gap:12px;align-items:center"><span class="dot" style="width:14px;height:14px;background:${colorOf(name)}"></span>${esc(name)}</h1></div>
-        <div class="row"><button class="btn" data-act="rename-project" data-n="${esc(name)}">Renombrar</button><label class="btn" style="gap:10px">Color <input type="color" value="${colorOf(name)}" data-act="proj-color" data-n="${esc(name)}" style="width:28px;height:28px;border:0;background:none;padding:0"></label><button class="btn" data-act="arch-project" data-n="${esc(name)}">${meta.archived ? 'Reactivar' : 'Archivar'}</button><button class="btn" data-act="csv-project" data-n="${esc(name)}">Exportar</button></div></div>
+        <div class="row"><button class="btn" data-act="rename-project" data-n="${esc(name)}">Renombrar</button><label class="btn" style="gap:10px">Color <input type="color" value="${colorOf(name)}" data-act="proj-color" data-n="${esc(name)}" style="width:28px;height:28px;border:0;background:none;padding:0"></label><button class="btn" data-act="arch-project" data-n="${esc(name)}">${meta.archived ? 'Reactivar' : 'Archivar'}</button><button class="btn" data-go="#/analisis?p=total&pr=${encodeURIComponent(name)}">Analizar</button><button class="btn" data-act="csv-project" data-n="${esc(name)}">Exportar</button></div></div>
       <div class="grid">
         <div class="card"><span class="small muted">Horas imputadas</span><span class="val num">${fh(total, 1)}</span></div>
         <div class="card"><span class="small muted">Días con horas</span><span class="val num">${days.size}</span></div>
@@ -1293,38 +1300,87 @@
   }
 
   // ───────────────────────── Vista: Análisis ─────────────────────────
-  function periodRange(per, ref) {
+  function periodRange(per, ref, de, a) {
     const d = parse(ref);
+    if (per === 'rango') {
+      let f = de || ref, t = a || ref; if (t < f) [f, t] = [t, f];
+      const n = Math.round((parse(t) - parse(f)) / 864e5) + 1;
+      return { from: f, to: t, title: shortDate(f) + ' ' + f.slice(0, 4) + ' – ' + shortDate(t) + ' ' + t.slice(0, 4), prev: [addDays(f, -n), addDays(t, -n)], next: [addDays(f, n), addDays(t, n)] };
+    }
     if (per === 'semana') { const m = monday(ref); return { from: m, to: addDays(m, 6), title: 'Semana ' + isoWeek(m) + ' · ' + shortDate(m) + ' – ' + shortDate(addDays(m, 6)) + ' ' + addDays(m, 6).slice(0, 4), prev: addDays(m, -7), next: addDays(m, 7) }; }
     if (per === 'mes') { const f = iso(new Date(d.getFullYear(), d.getMonth(), 1)); const t = iso(new Date(d.getFullYear(), d.getMonth() + 1, 0)); return { from: f, to: t, title: cap(MESES[d.getMonth()]) + ' ' + d.getFullYear(), prev: iso(new Date(d.getFullYear(), d.getMonth() - 1, 1)), next: iso(new Date(d.getFullYear(), d.getMonth() + 1, 1)) }; }
     if (per === 'total') { const ks = [...index().byDate.keys()].sort(); return { from: ks[0] || todayISO(), to: todayISO() > (ks[ks.length - 1] || '') ? todayISO() : ks[ks.length - 1], title: 'Todo el registro' }; }
     const y = d.getFullYear();
     return { from: y + '-01-01', to: y + '-12-31', title: String(y), prev: (y - 1) + '-01-01', next: (y + 1) + '-01-01' };
   }
+  /* ── Filtros de Análisis: proyecto, tipo de tarea y texto (notas, proyecto y tipo) ── */
+  const FLT_KEY = 'jornada.analisis.v1';
+  const FLT_KEYS = ['p', 'r', 'de', 'a', 'pr', 'tk', 'q'];
+  const normTxt = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function fltOf(p) {
+    const pr = p.getAll('pr'), tk = p.getAll('tk'), q = (p.get('q') || '').trim();
+    const words = normTxt(q).split(/\s+/).filter(Boolean);
+    const prS = new Set(pr), tkS = new Set(tk);
+    const match = (e) => (!prS.size || prS.has(e.project)) && (!tkS.size || tkS.has(e.task || ''))
+      && (!words.length || ((t) => words.every((w) => t.includes(w)))(normTxt(e.project + ' ' + (e.task || '') + ' ' + (e.notes || ''))));
+    return { pr, tk, q, on: !!(pr.length || tk.length || q), match };
+  }
+  function fltLink(p, set) {
+    const n = new URLSearchParams();
+    for (const k of FLT_KEYS) for (const v of p.getAll(k)) n.append(k, v);
+    n.delete('todos');
+    for (const [k, v] of Object.entries(set)) {
+      n.delete(k);
+      if (Array.isArray(v)) v.forEach((x) => n.append(k, x)); else if (v != null && v !== '') n.set(k, v);
+    }
+    return '#/analisis' + (n.toString() ? '?' + n.toString() : '');
+  }
+  function fltName(p) {
+    const parts = [...p.getAll('pr').map(shortProj), ...p.getAll('tk')];
+    if (p.get('q')) parts.push('«' + p.get('q') + '»');
+    const per = p.get('p') || 'año', r = p.get('r') || todayISO();
+    if (per === 'año') parts.push(r.slice(0, 4)); else if (per === 'mes') parts.push(cap(MESES[+r.slice(5, 7) - 1]) + ' ' + r.slice(0, 4));
+    else if (per === 'rango' && p.get('de')) parts.push(p.get('de') + ' – ' + (p.get('a') || ''));
+    return parts.join(' · ') || 'Búsqueda';
+  }
   function viewAnalisis(p) {
-    const per = ['semana', 'mes', 'año', 'total'].includes(p.get('p')) ? p.get('p') : 'año';
+    // Sin parámetros: se recupera la última búsqueda de este dispositivo
+    if (!p.toString()) { const sv = localStorage.getItem(FLT_KEY); if (sv) { p = new URLSearchParams(sv); history.replaceState(null, '', '#/analisis?' + sv); } }
+    else { const n = new URLSearchParams(); for (const k of FLT_KEYS) for (const v of p.getAll(k)) n.append(k, v); try { localStorage.setItem(FLT_KEY, n.toString()); } catch (e) { /* nada */ } }
+    const per = ['semana', 'mes', 'año', 'total', 'rango'].includes(p.get('p')) ? p.get('p') : 'año';
     let ref = p.get('r');
     if (!ref && p.get('y')) ref = p.get('y') + '-01-01';
     if (!ref) { const ks = [...index().byDate.keys()].sort(); ref = todayISO(); if (per === 'año' && ks.length && !ks.some((k) => k.startsWith(ref.slice(0, 4)))) ref = ks[ks.length - 1]; }
-    const R = periodRange(per, ref);
+    const R = periodRange(per, ref, p.get('de'), p.get('a'));
+    const F = fltOf(p);
     const end = R.to < todayISO() ? R.to : todayISO();
-    const link = (pp, rr) => '#/analisis?p=' + encodeURIComponent(pp) + (rr ? '&r=' + rr : '');
-    // Agrupación de las barras: días (semana y mes), meses (año), años (total)
-    const bucketOf = per === 'año' ? (s) => +s.slice(5, 7) - 1 : per === 'total' ? (s) => s.slice(0, 4) : (s) => s;
+    const link = (pp, rr) => fltLink(p, { p: pp, r: rr || null, de: null, a: null });
+    const nav = (x) => (Array.isArray(x) ? fltLink(p, { de: x[0], a: x[1] }) : link(per, x));
+    // Agrupación de las barras: días, meses o años según la longitud del periodo
+    const ndays = Math.round((parse(R.to) - parse(R.from)) / 864e5) + 1;
+    const mode = per === 'semana' || per === 'mes' || (per === 'rango' && ndays <= 62) ? 'd' : per === 'año' || (per === 'rango' && ndays <= 1100) ? 'm' : 'y';
+    const keyOf = mode === 'd' ? (s) => s : mode === 'm' ? (s) => s.slice(0, 7) : (s) => s.slice(0, 4);
     const buckets = new Map();
-    if (per === 'año') for (let i = 0; i < 12; i++) buckets.set(i, { label: MES1[i], long: cap(MESES[i]), worked: 0, bolsa: 0, expected: 0, has: false });
-    else if (per === 'total') for (let y = +R.from.slice(0, 4); y <= +R.to.slice(0, 4); y++) buckets.set(String(y), { label: String(y), long: String(y), worked: 0, bolsa: 0, expected: 0, has: false });
-    else for (let d = R.from; d <= R.to; d = addDays(d, 1)) buckets.set(d, { label: per === 'semana' ? DIAS3[dow(d)] + ' ' + parse(d).getDate() : String(parse(d).getDate()), long: longDate(d), worked: 0, bolsa: 0, expected: 0, has: false, weekend: !isWeekday(d) });
+    if (mode === 'y') for (let y = +R.from.slice(0, 4); y <= +R.to.slice(0, 4); y++) buckets.set(String(y), { label: String(y), long: String(y), worked: 0, bolsa: 0, expected: 0, has: false, show: true });
+    else if (mode === 'm') {
+      const nm = (+R.to.slice(0, 4) - +R.from.slice(0, 4)) * 12 + (+R.to.slice(5, 7) - +R.from.slice(5, 7)) + 1;
+      for (let i = 0, y = +R.from.slice(0, 4), m = +R.from.slice(5, 7) - 1; i < nm; i++, m++) { if (m > 11) { m = 0; y++; } buckets.set(y + '-' + String(m + 1).padStart(2, '0'), { label: nm > 14 && m === 0 ? String(y).slice(2) : MES1[m], long: cap(MESES[m]) + ' ' + y, worked: 0, bolsa: 0, expected: 0, has: false, show: nm <= 14 || m === 0 }); }
+    } else for (let d = R.from; d <= R.to; d = addDays(d, 1)) { const dd = parse(d).getDate(); buckets.set(d, { label: ndays <= 7 ? DIAS3[dow(d)] + ' ' + dd : String(dd), long: longDate(d), worked: 0, bolsa: 0, expected: 0, has: false, weekend: !isWeekday(d), show: ndays <= 14 || dd % 5 === 0 || dd === 1 }); }
+    const es = S.entries.filter((e) => e.date >= R.from && e.date <= R.to && F.match(e));
     let bolsaT = 0, days = 0;
     const absC = new Map();
-    for (let d = R.from; d <= end; d = addDays(d, 1)) {
-      const x = day(d); const b = buckets.get(bucketOf(d));
-      if (!x.has && !x.adjH) continue;
-      b.worked += x.worked; b.bolsa += x.bolsa; if (x.has) b.expected += x.expected; b.has = true;
-      bolsaT += x.bolsa; if (x.worked > 0) days++;
-      for (const a of x.abs) absC.set(a.type, (absC.get(a.type) || 0) + 1);
+    if (!F.on) {
+      for (let d = R.from; d <= end; d = addDays(d, 1)) {
+        const x = day(d); const b = buckets.get(keyOf(d));
+        if (!x.has && !x.adjH) continue;
+        b.worked += x.worked; b.bolsa += x.bolsa; if (x.has) b.expected += x.expected; b.has = true;
+        bolsaT += x.bolsa; if (x.worked > 0) days++;
+        for (const a of x.abs) absC.set(a.type, (absC.get(a.type) || 0) + 1);
+      }
+    } else {
+      for (const e of es) { const b = buckets.get(keyOf(e.date)); if (b) { b.worked += entryHours(e); b.has = true; } }
+      days = new Set(es.map((e) => e.date)).size;
     }
-    const es = S.entries.filter((e) => e.date >= R.from && e.date <= R.to);
     const total = es.reduce((a, e) => a + entryHours(e), 0);
     const proj = new Map(), task = new Map(), wd = [0, 0, 0, 0, 0, 0, 0], wdn = [0, 1, 2, 3, 4, 5, 6].map(() => new Set());
     for (const e of es) { proj.set(e.project, (proj.get(e.project) || 0) + entryHours(e)); const tk = e.task || 'Sin tipo de tarea'; task.set(tk, (task.get(tk) || 0) + entryHours(e)); wd[dow(e.date)] += entryHours(e); wdn[dow(e.date)].add(e.date); }
@@ -1332,32 +1388,61 @@
     const tl = [...task.entries()].sort((a, b) => b[1] - a[1]);
     const bl = [...buckets.values()];
     const many = bl.length > 14;
-    const daily = per === 'semana' || per === 'mes';
-    const ref1 = daily ? jornadaFor(end) : per === 'año' ? 160 : 1760;
-    const refTxt = daily ? 'jornada ' + fh(ref1) : per === 'año' ? '160 h ≈ 20 días × 8 h' : '1.760 h ≈ 220 días × 8 h';
-    const mmax = Math.max(ref1 * 1.25, ...bl.map((b) => b.worked));
-    const cols = bl.map((b) => `<div class="col" title="${esc(b.long)}: ${fh(b.worked, 1)}${b.has ? ' · bolsa ' + sg(b.bolsa, 1) : ''}"><span class="xs muted num">${b.worked && !many ? fnum(b.worked, daily ? 1 : 0) : ''}</span><div class="b" style="height:${(b.worked / mmax) * 100}%;${b.weekend ? 'opacity:.55' : ''}" role="img" aria-label="${esc(b.long)}: ${fh(b.worked, 1)}"></div><span class="lab"${many ? ' style="font-size:10px"' : ''}>${many && +b.label % 5 !== 0 && b.label !== '1' ? '&nbsp;' : esc(b.label)}</span></div>`).join('');
+    const daily = mode === 'd';
+    const ref1 = daily ? jornadaFor(end) : mode === 'm' ? 160 : 1760;
+    const refTxt = daily ? 'jornada ' + fh(ref1) : mode === 'm' ? '160 h ≈ 20 días × 8 h' : '1.760 h ≈ 220 días × 8 h';
+    const mmax = F.on ? Math.max(1, ...bl.map((b) => b.worked)) * 1.1 : Math.max(ref1 * 1.25, ...bl.map((b) => b.worked));
+    const lab = (b) => (b.show ? esc(b.label) : '&nbsp;');
+    const cols = bl.map((b) => `<div class="col" title="${esc(b.long)}: ${fh(b.worked, 1)}${b.has && !F.on ? ' · bolsa ' + sg(b.bolsa, 1) : ''}"><span class="xs muted num">${b.worked && !many ? fnum(b.worked, daily ? 1 : 0) : ''}</span><div class="b" style="height:${(b.worked / mmax) * 100}%;${b.weekend ? 'opacity:.55' : ''}" role="img" aria-label="${esc(b.long)}: ${fh(b.worked, 1)}"></div><span class="lab"${many ? ' style="font-size:10px"' : ''}>${lab(b)}</span></div>`).join('');
     const bmax = Math.max(daily ? 2 : 10, ...bl.map((b) => Math.abs(b.bolsa)));
-    const bcols = bl.map((b) => `<div class="col" title="${esc(b.long)}: ${b.has ? sg(b.bolsa, 1) : 'sin datos'}"><div class="half top">${b.bolsa > 0.05 ? `${many ? '' : `<span class="num">+${fnum(b.bolsa, 1)}</span>`}<div class="b pb" style="height:${(b.bolsa / bmax) * 80}%"></div>` : ''}</div><div class="half bot">${b.bolsa < -0.05 ? `<div class="b nb" style="height:${(-b.bolsa / bmax) * 80}%"></div>${many ? '' : `<span class="num">−${fnum(-b.bolsa, 1)}</span>`}` : ''}</div><span class="lab xs muted"${many ? ' style="font-size:10px"' : ''}>${many && +b.label % 5 !== 0 && b.label !== '1' ? '&nbsp;' : esc(b.label)}</span></div>`).join('');
+    const bcols = bl.map((b) => `<div class="col" title="${esc(b.long)}: ${b.has ? sg(b.bolsa, 1) : 'sin datos'}"><div class="half top">${b.bolsa > 0.05 ? `${many ? '' : `<span class="num">+${fnum(b.bolsa, 1)}</span>`}<div class="b pb" style="height:${(b.bolsa / bmax) * 80}%"></div>` : ''}</div><div class="half bot">${b.bolsa < -0.05 ? `<div class="b nb" style="height:${(-b.bolsa / bmax) * 80}%"></div>${many ? '' : `<span class="num">−${fnum(-b.bolsa, 1)}</span>`}` : ''}</div><span class="lab xs muted"${many ? ' style="font-size:10px"' : ''}>${lab(b)}</span></div>`).join('');
     const pt = pl.length ? pl[0][1] : 1, tt = tl.length ? tl[0][1] : 1;
-    const bar = (n, h, top, color) => `<div style="display:flex;flex-direction:column;gap:6px"><div class="row between" style="flex-wrap:nowrap"><span style="display:flex;gap:8px;align-items:center;min-width:0"><span class="dot" style="background:${color}"></span><span class="ell">${esc(n)}</span></span><span class="num small" style="white-space:nowrap">${fh(h, 1)} · ${Math.round((h / total) * 100)} %</span></div><div class="hbar"><i style="width:${(h / top) * 100}%;background:${color}"></i></div></div>`;
+    const bar = (n, h, top, color, k) => `<div class="click" data-go="${fltLink(p, { [k]: [n] })}" title="Filtrar por ${esc(n)}" style="display:flex;flex-direction:column;gap:6px;cursor:pointer"><div class="row between" style="flex-wrap:nowrap"><span style="display:flex;gap:8px;align-items:center;min-width:0"><span class="dot" style="background:${color}"></span><span class="ell">${esc(n)}</span></span><span class="num small" style="white-space:nowrap">${fh(h, 1)} · ${Math.round((h / total) * 100)} %</span></div><div class="hbar"><i style="width:${(h / top) * 100}%;background:${color}"></i></div></div>`;
     const years = index().years.filter((y) => S.entries.some((e) => e.date.startsWith(String(y))));
     const cmp = years.map((yy) => { const s = yearStats(yy); return `<tr class="click" data-go="${link('año', yy + '-01-01')}" tabindex="0"><td>${yy}</td><td class="r num">${fnum(s.worked, 1)}</td><td class="r num">${s.days}</td><td class="r num">${s.days ? fnum(s.worked / s.days, 2) : '—'}</td><td class="r num ${signCls(s.bolsa)}">${sg(s.bolsa, 1)}</td><td class="r num">${fnum(vacUsed(yy).n, 1)} / ${vacTotal(yy)}</td></tr>`; }).join('');
     const wdRows = [1, 2, 3, 4, 5, 6, 0].filter((i) => wdn[i].size).map((i) => `<div class="row" style="gap:12px"><span class="small" style="width:40px">${DIAS3[i]}</span><div class="hbar" style="flex:1"><i style="width:${(wd[i] / wdn[i].size / 12) * 100}%;background:var(--moss)"></i></div><span class="num small" style="width:64px;text-align:right">${fh(wd[i] / wdn[i].size, 2)}</span></div>`).join('');
-    const perLbl = { semana: 'Semana', mes: 'Mes', 'año': 'Año', total: 'Total' };
-    const byLbl = daily ? 'día' : per === 'año' ? 'mes' : 'año';
+    const perLbl = { semana: 'Semana', mes: 'Mes', 'año': 'Año', total: 'Total', rango: 'Fechas' };
+    const byLbl = daily ? 'día' : mode === 'm' ? 'mes' : 'año';
+    const isNow = per !== 'total' && todayISO() >= R.from && todayISO() <= R.to;
+    // Filtros
+    const allP = [...new Set(S.entries.map((e) => e.project))].sort(COLL.compare);
+    const allT = [...new Set(S.entries.map((e) => e.task).filter(Boolean))].sort(COLL.compare);
+    const chipsOf = (k, list) => list.map((v) => `<button class="chip fsel" aria-pressed="true" data-go="${fltLink(p, { [k]: list.filter((x) => x !== v) })}" title="Quitar ${esc(v)}"><span class="ell">${esc(v)}</span> <span aria-hidden="true">×</span></button>`).join('');
+    const saved = (S.searches || []).slice().sort((a, b) => COLL.compare(a.name, b.name));
+    const cur = fltLink(p, {}).replace('#/analisis?', '');
+    const savedHtml = saved.length ? `<div class="chips fsaved" role="group" aria-label="Búsquedas guardadas"><span class="xs muted">Guardadas</span>${saved.map((s) => `<span class="schip${s.qs === cur ? ' on' : ''}"><button class="chip" aria-pressed="${s.qs === cur}" data-go="#/analisis?${esc(s.qs)}" title="${esc(s.name)}"><span class="ell">${esc(s.name)}</span></button><button class="btn ghost icon sm" data-act="flt-del" data-id="${s.id}" aria-label="Borrar la búsqueda ${esc(s.name)}" title="Borrar">×</button></span>`).join('')}</div>` : '';
+    const sorted = es.slice().sort((a, b) => (a.date === b.date ? b.start - a.start : a.date < b.date ? 1 : -1));
+    const LIM = 100, all = p.get('todos') === '1';
+    const shown = all ? sorted : sorted.slice(0, LIM);
+    const recRows = shown.map((e) => `<tr class="click" data-act="edit" data-id="${e.id}" tabindex="0"><td>${DIAS3[dow(e.date)]} ${shortDate(e.date)} ${e.date.slice(0, 4)}</td><td class="num">${hm(e.start)}–${hm(e.end)}</td><td><span class="dot" style="background:${colorOf(e.project)}"></span> ${esc(e.project)}</td><td class="tk${e.task ? '' : ' empty-cell'}">${esc(e.task || '')}</td><td class="muted notes${e.notes ? '' : ' empty-cell'}">${esc(e.notes || '')}</td><td class="r num">${fnum(entryHours(e), 2)}</td></tr>`).join('');
     const fileTag = per === 'total' ? 'todo' : per === 'año' ? R.from.slice(0, 4) : R.from + '_' + R.to;
     return `
-      <div class="head"><div><p class="eyebrow">Análisis · ${perLbl[per].toLowerCase()}</p><h1>${esc(R.title)}</h1></div>
+      <div class="head"><div><p class="eyebrow">Análisis · ${perLbl[per].toLowerCase()}${F.on ? ' · filtrado' : ''}</p><h1>${esc(R.title)}</h1></div>
         <div class="row">
-          <div class="chips" role="group" aria-label="Periodo">${Object.keys(perLbl).map((k) => `<button class="chip" aria-pressed="${k === per}" data-go="${link(k, ref)}">${perLbl[k]}</button>`).join('')}</div>
-          <button class="btn icon" ${R.prev ? `data-go="${link(per, R.prev)}"` : 'disabled'} aria-label="Periodo anterior">${ICON.prev}</button><button class="btn icon" ${R.next ? `data-go="${link(per, R.next)}"` : 'disabled'} aria-label="Periodo siguiente">${ICON.next}</button>
-          <button class="btn" ${per !== 'total' && !(todayISO() >= R.from && todayISO() <= R.to) ? `data-go="${link(per, todayISO())}"` : 'disabled'}>Actual</button>
-          <button class="btn" data-act="csv-range" data-from="${R.from}" data-to="${R.to}" data-n="Horas_${fileTag}.csv">Exportar</button>
+          <div class="chips" role="group" aria-label="Periodo">${Object.keys(perLbl).map((k) => `<button class="chip" aria-pressed="${k === per}" data-go="${k === 'rango' ? fltLink(p, { p: 'rango', de: R.from, a: R.to > todayISO() && R.from <= todayISO() ? todayISO() : R.to }) : link(k, ref)}">${perLbl[k]}</button>`).join('')}</div>
+          <button class="btn icon" ${R.prev ? `data-go="${nav(R.prev)}"` : 'disabled'} aria-label="Periodo anterior">${ICON.prev}</button><button class="btn icon" ${R.next ? `data-go="${nav(R.next)}"` : 'disabled'} aria-label="Periodo siguiente">${ICON.next}</button>
+          <button class="btn" ${per !== 'total' && per !== 'rango' && !isNow ? `data-go="${link(per, todayISO())}"` : 'disabled'}>Actual</button>
+          <button class="btn" data-act="xlsx-analisis" data-n="Horas_${fileTag}${F.on ? '_filtrado' : ''}.xlsx">Exportar a Excel</button>
         </div></div>
+      <div class="card pad flt">
+        ${savedHtml}
+        <div class="fltrow">
+          ${per === 'rango' ? `<div class="field"><label for="fl-de">Desde</label><input class="input" type="date" id="fl-de" data-act="flt-de" value="${R.from}"></div><div class="field"><label for="fl-a">Hasta</label><input class="input" type="date" id="fl-a" data-act="flt-a" value="${R.to}"></div>` : ''}
+          <div class="field"><label for="fl-p">Proyecto</label><input class="input" id="fl-p" list="dl-fp" data-act="flt-add" data-k="pr" placeholder="Añadir…" autocomplete="off"></div>
+          <div class="field"><label for="fl-t">Tipo de tarea</label><input class="input" id="fl-t" list="dl-ft" data-act="flt-add" data-k="tk" placeholder="Añadir…" autocomplete="off"></div>
+          <div class="field grow"><label for="fl-q">Texto</label><input class="input" type="search" id="fl-q" data-act="flt-q" value="${esc(F.q)}" placeholder="Busca en notas, proyectos y tipos"></div>
+        </div>
+        <datalist id="dl-fp">${allP.filter((x) => !F.pr.includes(x)).map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+        <datalist id="dl-ft">${allT.filter((x) => !F.tk.includes(x)).map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+        ${F.pr.length || F.tk.length ? `<div class="chips">${chipsOf('pr', F.pr)}${chipsOf('tk', F.tk)}</div>` : ''}
+        <div class="row between"><span class="small muted">${F.on ? `<strong>${es.length}</strong> registro${es.length === 1 ? '' : 's'}` : 'Sin filtros: se analizan todas las horas del periodo.'}</span>
+          <div class="row" style="gap:8px">${F.on ? `<button class="btn sm ghost" data-go="${fltLink(p, { pr: [], tk: [], q: null })}">Limpiar</button>` : ''}<button class="btn sm" data-act="flt-save" ${F.on ? '' : 'disabled title="Elige algún filtro para guardarlo"'}>Guardar búsqueda</button></div></div>
+      </div>
       <div class="grid">
-        <div class="card"><span class="small muted">Horas imputadas</span><span class="val num">${fh(total, 1)}</span><span class="small muted">${todayISO() >= R.from && todayISO() <= R.to ? 'hasta hoy' : 'en el periodo'}</span></div>
-        <div class="card"><span class="small muted">Días trabajados</span><span class="val num">${days}</span><span class="small muted">media ${fh(days ? total / days : 0, 2)} por día</span></div>
+        <div class="card"><span class="small muted">Horas imputadas</span><span class="val num">${fh(total, 1)}</span><span class="small muted">${isNow ? 'hasta hoy' : 'en el periodo'}</span></div>
+        <div class="card"><span class="small muted">Días ${F.on ? 'con horas' : 'trabajados'}</span><span class="val num">${days}</span><span class="small muted">media ${fh(days ? total / days : 0, 2)} por día</span></div>
+        ${F.on ? `<div class="card"><span class="small muted">Registros</span><span class="val num">${es.length}</span><span class="small muted">${pl.length} proyecto${pl.length === 1 ? '' : 's'} · ${tl.length} tipo${tl.length === 1 ? '' : 's'}</span></div>
+        <div class="card"><span class="small muted">Primer y último día</span><span class="val" style="font-size:20px">${es.length ? shortDate(sorted[sorted.length - 1].date) + ' ' + sorted[sorted.length - 1].date.slice(2, 4) + ' – ' + shortDate(sorted[0].date) + ' ' + sorted[0].date.slice(2, 4) : '—'}</span><span class="small muted">con este filtro</span></div>` : `
         <div class="card"><span class="small muted">Proyectos con horas</span><span class="val num">${pl.length}</span><span class="small muted">${pl.length ? esc(shortProj(pl[0][0])) + ' ' + Math.round((pl[0][1] / total) * 100) + ' %' : ''}</span></div>
         <div class="card"><span class="small muted">Bolsa del periodo</span><span class="val num ${signCls(bolsaT)}">${sg(bolsaT, 1)}</span><span class="small muted">${[...absC.entries()].filter(([k]) => per !== 'año' || k !== 'Vacaciones').map(([k, v]) => v + ' ' + k.toLowerCase()).join(' · ') || (per === 'año' ? 'sin otras ausencias' : 'sin ausencias')}</span></div>
         ${per === 'año' ? (() => {
@@ -1370,22 +1455,99 @@
           if (inNext.length) notes.push(inNext.length + ' disfrutado' + (inNext.length === 1 ? '' : 's') + ' en ' + (Y + 1));
           if (fromPrev.length) notes.push('+' + fromPrev.length + ' de ' + [...new Set(fromPrev.map((a) => a.vacYear))].join(', ') + ' disfrutado' + (fromPrev.length === 1 ? '' : 's') + ' en ' + Y);
           return `<div class="card"><span class="small muted">Vacaciones ${Y}</span><span class="val num">${fnum(vu.n, 1)} <small>de ${vt} días</small></span><span class="small muted">${notes.join(' · ') || fnum(Math.max(0, vt - vu.n), 1) + ' disponibles'}</span></div>`;
-        })() : ''}
+        })() : ''}`}
+      </div>
+      <div class="${F.on ? '' : 'grid2'}">
+        <div class="card pad"><div class="row between"><h2>Horas por ${byLbl}</h2>${F.on ? '' : `<span class="xs muted">línea: ${refTxt}</span>`}</div>
+          <div class="chart">${F.on ? '' : `<div class="ref" style="bottom:calc((100% - 58px) * ${ref1 / mmax} + 24px)"><span>${fnum(ref1, 0)} h</span></div>`}${cols}</div></div>
+        ${F.on ? '' : `<div class="card pad"><h2>Bolsa por ${byLbl}</h2><div class="bchart">${bcols}</div><span class="xs muted">Musgo: horas a favor. Arcilla: horas que faltan.</span></div>`}
       </div>
       <div class="grid2">
-        <div class="card pad"><div class="row between"><h2>Horas por ${byLbl}</h2><span class="xs muted">línea: ${refTxt}</span></div>
-          <div class="chart"><div class="ref" style="bottom:calc((100% - 58px) * ${ref1 / mmax} + 24px)"><span>${fnum(ref1, 0)} h</span></div>${cols}</div></div>
-        <div class="card pad"><h2>Bolsa por ${byLbl}</h2><div class="bchart">${bcols}</div><span class="xs muted">Musgo: horas a favor. Arcilla: horas que faltan.</span></div>
+        <div class="card pad"><h2>${F.on ? 'Por proyecto' : 'Proyectos con más horas'}</h2>${pl.slice(0, 10).map(([n, h]) => bar(n, h, pt, colorOf(n), 'pr')).join('') || '<div class="empty">Sin datos en este periodo.</div>'}${pl.length > 10 ? `<span class="small muted">y ${pl.length - 10} proyectos más</span>` : ''}</div>
+        <div class="card pad"><h2>Tipo de tarea</h2>${tl.slice(0, 10).map(([n, h]) => bar(n, h, tt, '#B5835A', 'tk')).join('') || '<div class="empty">Sin datos en este periodo.</div>'}</div>
       </div>
-      <div class="grid2">
-        <div class="card pad"><h2>Proyectos con más horas</h2>${pl.slice(0, 10).map(([n, h]) => bar(n, h, pt, colorOf(n))).join('') || '<div class="empty">Sin datos en este periodo.</div>'}${pl.length > 10 ? `<span class="small muted">y ${pl.length - 10} proyectos más · <a href="#/proyectos">ver todos</a></span>` : ''}</div>
-        <div class="card pad"><h2>Tipo de tarea</h2>${tl.slice(0, 10).map(([n, h]) => bar(n, h, tt, '#B5835A')).join('') || '<div class="empty">Sin datos en este periodo.</div>'}</div>
-      </div>
-      <div class="grid2">
+      <div class="card pad"><div class="row between"><h2>Registros</h2><span class="small muted">${es.length}${!all && es.length > LIM ? ' · se muestran los ' + LIM + ' más recientes' : ''}</span></div>
+        ${es.length ? `<div class="scroll"><table class="tbl cards cards-frec"><thead><tr><th style="width:150px">Fecha</th><th class="w100">Horario</th><th>Proyecto</th><th>Tipo</th><th>Notas</th><th class="r w80">Horas</th></tr></thead><tbody>${recRows}</tbody></table></div>
+        ${!all && es.length > LIM ? `<div class="row"><button class="btn sm" data-go="${fltLink(p, {})}${fltLink(p, {}).includes('?') ? '&' : '?'}todos=1">Ver los ${es.length}</button></div>` : ''}<span class="xs muted">Toca un registro para editarlo.</span>` : '<div class="empty">Ningún registro coincide.</div>'}</div>
+      ${F.on ? '' : `<div class="grid2">
         <div class="card pad"><h2>Media por día de la semana</h2>${wdRows || '<div class="empty">Sin datos.</div>'}<span class="xs muted">Horas medias en los días con registro. Barra completa = 12 h.</span></div>
         <div class="card pad"><h2>Comparativa de años</h2><div class="scroll"><table class="tbl auto"><thead><tr><th class="w60">Año</th><th class="r">Horas</th><th class="r">Días</th><th class="r">Media</th><th class="r">Bolsa</th><th class="r">Vacac.</th></tr></thead><tbody>${cmp}</tbody></table></div></div>
       </div>
-      <p class="small muted">No cuentan festivos, vacaciones ni bajas. La bolsa de periodos pasados se calcula con las reglas actuales de Ajustes.</p>`;
+      <p class="small muted">No cuentan festivos, vacaciones ni bajas. La bolsa de periodos pasados se calcula con las reglas actuales de Ajustes.</p>`}`;
+  }
+  // Rango de la vista Análisis actual (para exportar lo que se ve)
+  function analisisRows() {
+    const { p } = qs();
+    const per = ['semana', 'mes', 'año', 'total', 'rango'].includes(p.get('p')) ? p.get('p') : 'año';
+    const R = periodRange(per, p.get('r') || todayISO(), p.get('de'), p.get('a'));
+    const F = fltOf(p);
+    if (!F.on) return exportRows(R.from, R.to, true);
+    const rows = [['Fecha', 'Día', 'Hora inicio', 'Hora fin', 'Horas', 'Proyecto', 'Tipo de tarea', 'Notas']];
+    S.entries.filter((e) => e.date >= R.from && e.date <= R.to && F.match(e)).sort((a, b) => (a.date === b.date ? a.start - b.start : a.date < b.date ? -1 : 1))
+      .forEach((e) => rows.push([e.date, DIAS[dow(e.date)], round2(e.start), round2(e.end), round2(entryHours(e)), e.project, e.task || '', e.notes || '']));
+    const tot = rows.slice(1).reduce((a, r) => a + r[4], 0);
+    rows.push([], ['Total', '', '', '', round2(tot), fltName(p)]);
+    return rows;
+  }
+  /* Excel (.xlsx) mínimo: una hoja, texto y números. ZIP sin compresión. */
+  function xlsxBlob(rows, sheet) {
+    const enc = new TextEncoder();
+    const x = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+    const col = (i) => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+    const sd = rows.map((r, ri) => `<row r="${ri + 1}">${r.map((c, ci) => {
+      if (c === '' || c == null) return '';
+      const ref = col(ci) + (ri + 1);
+      return typeof c === 'number' && isFinite(c) ? `<c r="${ref}"${ri === 0 ? ' s="1"' : ''}><v>${c}</v></c>` : `<c r="${ref}" t="inlineStr"${ri === 0 ? ' s="1"' : ''}><is><t xml:space="preserve">${x(c)}</t></is></c>`;
+    }).join('')}</row>`).join('');
+    const files = {
+      '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+      '_rels/.rels': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+      'xl/workbook.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${x((sheet || 'Horas').slice(0, 31).replace(/[\\/?*[\]:]/g, ' '))}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      'xl/_rels/workbook.xml.rels': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+      'xl/styles.xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+      'xl/worksheets/sheet1.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="12" customWidth="1"/><col min="2" max="5" width="10" customWidth="1"/><col min="6" max="6" width="34" customWidth="1"/><col min="7" max="7" width="24" customWidth="1"/><col min="8" max="8" width="48" customWidth="1"/></cols><sheetData>${sd}</sheetData></worksheet>`
+    };
+    const crcT = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+    const crc = (b) => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = crcT[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+    const parts = [], central = []; let off = 0;
+    for (const [name, txt] of Object.entries(files)) {
+      const nb = enc.encode(name), db = enc.encode(txt), c = crc(db);
+      const h = new DataView(new ArrayBuffer(30));
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint32(14, c, true); h.setUint32(18, db.length, true); h.setUint32(22, db.length, true); h.setUint16(26, nb.length, true);
+      parts.push(new Uint8Array(h.buffer), nb, db);
+      const cd = new DataView(new ArrayBuffer(46));
+      cd.setUint32(0, 0x02014b50, true); cd.setUint16(4, 20, true); cd.setUint16(6, 20, true); cd.setUint16(8, 0x0800, true); cd.setUint32(16, c, true); cd.setUint32(20, db.length, true); cd.setUint32(24, db.length, true); cd.setUint16(28, nb.length, true); cd.setUint32(42, off, true);
+      central.push(new Uint8Array(cd.buffer), nb);
+      off += 30 + nb.length + db.length;
+    }
+    const csz = central.reduce((a, b) => a + b.length, 0);
+    const e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, Object.keys(files).length, true); e.setUint16(10, Object.keys(files).length, true); e.setUint32(12, csz, true); e.setUint32(16, off, true);
+    return new Blob([...parts, ...central, new Uint8Array(e.buffer)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+  function downloadBlob(name, blob) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  function saveSearchDialog() {
+    const { p } = qs();
+    const qsStr = fltLink(p, {}).replace('#/analisis?', '');
+    openDialog(`<h2>Guardar búsqueda</h2>
+      <p class="small muted">Aparecerá como atajo encima de los filtros, también en tus otros dispositivos (se guarda en el archivo y en Drive).</p>
+      <div class="field"><label for="sv-n">Nombre</label><input class="input" id="sv-n" value="${esc(fltName(p))}"></div>
+      <div class="row end" style="margin-top:16px"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="sv-ok">Guardar</button></div>`,
+    (dlg) => {
+      const inp = $('#sv-n', dlg); inp.focus(); inp.select();
+      const ok = () => {
+        const name = inp.value.trim(); if (!name) return;
+        if (!Array.isArray(S.searches)) S.searches = [];
+        const same = S.searches.find((s) => COLL.compare(s.name, name) === 0);
+        if (same) same.qs = qsStr; else S.searches.push({ id: uid(), name, qs: qsStr });
+        persist(); closeDialog(); rerender(); toast('Búsqueda guardada: ' + name);
+      };
+      $('#sv-ok', dlg).onclick = ok;
+      inp.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ok(); } };
+    });
   }
 
   // ───────────────────────── Vista: Ajustes ─────────────────────────
@@ -1595,6 +1757,13 @@
         persist(); form = null; rerender(); toast('Tareas copiadas. Ajusta las horas si hace falta.');
       },
       'csv-week'() { exportCSV(b.getAttribute('data-from'), b.getAttribute('data-to'), 'Horas_semana_' + b.getAttribute('data-from') + '.csv'); },
+      'xlsx-analisis'() { downloadBlob(b.getAttribute('data-n'), xlsxBlob(analisisRows(), 'Horas')); },
+      'flt-save'() { saveSearchDialog(); },
+      'flt-del'() {
+        const sv = (S.searches || []).find((x) => x.id === id); if (!sv) return;
+        S.searches = S.searches.filter((x) => x.id !== id); persist(); rerender();
+        toastUndo('Búsqueda borrada', () => { S.searches.push(sv); persist(); rerender(); });
+      },
       'csv-range'() { exportCSV(b.getAttribute('data-from'), b.getAttribute('data-to'), b.getAttribute('data-n')); },
       'csv-year'() { const y = b.getAttribute('data-y'); exportCSV(y + '-01-01', y + '-12-31', 'Horas_' + y + '.csv'); },
       'csv-all'() { const ds = [...index().byDate.keys()].sort(); if (!ds.length) return toast('No hay datos'); exportCSV(ds[0], ds[ds.length - 1], 'Horas_todo.csv'); },
@@ -1666,6 +1835,8 @@
     const dck = el.getAttribute('data-dc');
     if (dck) { DC[dck] = el.value.trim(); saveDC(); if (dck === 'clientId') tokenClient = null; return; }
     const act = el.getAttribute('data-act');
+    if (act === 'flt-add') { const dl = document.getElementById(el.getAttribute('list')); if (dl && [...dl.options].some((o) => o.value === el.value)) el.dispatchEvent(new Event('change', { bubbles: true })); return; }
+    if (act === 'flt-q') { clearTimeout(onInput.t); onInput.t = setTimeout(() => { const { p } = qs(); history.replaceState(null, '', fltLink(p, { q: el.value.trim() ? el.value : null })); rerender(); const s = $('#fl-q'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }, 300); return; }
     if (act === 'proj-search') { clearTimeout(onInput.t); onInput.t = setTimeout(() => { const { p } = qs(); p.set('q', el.value); history.replaceState(null, '', '#/proyectos?' + p.toString()); rerender(); const s = $('[data-act="proj-search"]'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }, 250); }
   }
   function onChange(ev) {
@@ -1682,6 +1853,8 @@
     if (!act) return;
     const { p } = qs();
     if (act === 'pick-date' && el.value) go('#/hoy?d=' + el.value);
+    else if (act === 'flt-add' && el.value.trim()) { const k = el.getAttribute('data-k'); const v = el.value.trim(); const known = k === 'pr' ? S.entries.some((e) => e.project === v) : S.entries.some((e) => e.task === v); if (!known) { toast('No hay registros con «' + v + '»'); return; } go(fltLink(p, { [k]: [...new Set([...p.getAll(k), v])] })); }
+    else if ((act === 'flt-de' || act === 'flt-a') && el.value) go(fltLink(p, { [act === 'flt-de' ? 'de' : 'a']: el.value }));
     else if (act === 'proj-year') { p.set('y', el.value); go('#/proyectos?' + p.toString()); }
     else if (act === 'proj-arch') { if (el.checked) p.set('a', '1'); else p.delete('a'); go('#/proyectos?' + p.toString()); }
     else if (act === 'proj-color') { const n = el.getAttribute('data-n'); S.projects[n] = Object.assign({}, S.projects[n] || {}, { color: el.value }); persist(); rerender(); }
@@ -1712,10 +1885,11 @@
     for (const e of S.entries) touch('e:' + e.id, sigOf(e), (t) => { e.mt = t; });
     for (const a of S.absences) touch('a:' + a.id, sigOf(a), (t) => { a.mt = t; });
     for (const j of S.adjustments || []) touch('j:' + j.id, sigOf(j), (t) => { j.mt = t; });
+    for (const q of S.searches || []) touch('q:' + q.id, sigOf(q), (t) => { q.mt = t; });
     for (const [n, m] of Object.entries(S.projects)) touch('p:' + n, sigOf(m || {}), (t) => { S.projects[n] = Object.assign({}, m, { mt: t }); });
     touch('s', JSON.stringify(S.settings), (t) => { S.meta.settingsMt = t; });
     touch('r', JSON.stringify(S.running), (t) => { S.meta.runningMt = t; });
-    if (!baselineOnly && SIG) for (const k of SIG.keys()) if (!cur.has(k) && /^[eapj]:/.test(k)) S.deleted[k] = now;
+    if (!baselineOnly && SIG) for (const k of SIG.keys()) if (!cur.has(k) && /^[eapjq]:/.test(k)) S.deleted[k] = now;
     // los registros recuperados («deshacer») anulan su marca de borrado
     for (const k of cur.keys()) if (S.deleted[k] && SIG && !SIG.has(k)) delete S.deleted[k];
     SIG = cur;
@@ -1735,6 +1909,7 @@
     out.entries = pick(L.entries || [], R.entries || [], 'e:');
     out.absences = pick(L.absences || [], R.absences || [], 'a:');
     out.adjustments = pick(L.adjustments || [], R.adjustments || [], 'j:');
+    out.searches = pick(L.searches || [], R.searches || [], 'q:');
     const pr = Object.assign({}, L.projects || {});
     for (const [n, m] of Object.entries(R.projects || {})) if (!pr[n] || ((m && m.mt) || 0) > ((pr[n] && pr[n].mt) || 0)) pr[n] = m;
     for (const n of Object.keys(pr)) if (del['p:' + n] && del['p:' + n] >= ((pr[n] && pr[n].mt) || 0)) delete pr[n];
@@ -1749,7 +1924,7 @@
     return out;
   }
   const stateSig = (st) => JSON.stringify([
-    (st.entries || []).map((e) => e.id + (e.mt || 0)).sort(), (st.absences || []).map((a) => a.id + (a.mt || 0)).sort(), (st.adjustments || []).map((j) => j.id + (j.mt || 0)).sort(),
+    (st.entries || []).map((e) => e.id + (e.mt || 0)).sort(), (st.absences || []).map((a) => a.id + (a.mt || 0)).sort(), (st.adjustments || []).map((j) => j.id + (j.mt || 0)).sort(), (st.searches || []).map((q) => q.id + (q.mt || 0)).sort(),
     Object.keys(st.deleted || {}).length, (st.meta || {}).settingsMt || 0, (st.meta || {}).runningMt || 0,
     Object.entries(st.projects || {}).map(([n, m]) => n + ((m && m.mt) || 0)).sort()
   ]);
