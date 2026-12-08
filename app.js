@@ -1473,7 +1473,7 @@
   ]);
 
   // ───────────────────────── Google Drive ─────────────────────────
-  const DEFAULT_CLIENT_ID = ''; // se rellena con el ID de cliente de Google (no es secreto)
+  const DEFAULT_CLIENT_ID = '627731209763-ls7cm2pcm66v2e5glla1ljj8lja0vfvo.apps.googleusercontent.com'; // se rellena con el ID de cliente de Google (no es secreto)
   const DRIVE_KEY = 'jornada.drive.v1', TOKEN_KEY = 'jornada.drive.token';
   const SCOPE = 'https://www.googleapis.com/auth/drive.file';
   const API = 'https://www.googleapis.com/drive/v3', UP = 'https://www.googleapis.com/upload/drive/v3';
@@ -1526,7 +1526,7 @@
     o.headers = Object.assign({ Authorization: 'Bearer ' + TOK.t }, o.headers || {});
     const r = await fetch(url, o);
     if (r.status === 401) { TOK = null; localStorage.removeItem(TOKEN_KEY); throw new Error('auth'); }
-    if (!r.ok) { let m = r.status + ''; try { const j = await r.json(); m = (j.error && j.error.message) || m; } catch (e) { /* nada */ } throw new Error('Drive: ' + m); }
+    if (!r.ok) { let m = r.status + ''; try { const j = await r.json(); m = (j.error && j.error.message) || m; } catch (e) { /* nada */ } if (/has not been used|is disabled|accessNotConfigured/i.test(m)) m = 'falta activar «Google Drive API» en tu proyecto de Google Cloud (APIs y servicios › Biblioteca)'; throw new Error('Drive: ' + m); }
     return r;
   }
   const q = (s) => encodeURIComponent(s);
