@@ -42,12 +42,19 @@
   const KEY = 'jornada.datos.v1';
   const DEFAULT_TASKS = ['Proyecto de Ejecución', 'Proyecto de Ejecución - Planos', 'Proyecto Básico', 'Proyecto Básico - Planos', 'Anteproyecto - Planos', '3D Exterior', '3D Interior', 'Comercialización', 'Comercialización - Fichas', 'Dirección de Obra', 'Proyecto de Actividad', 'Levantamiento', 'Reunión', 'Varios'];
   const DEFAULT_ABS = [
-    { name: 'Vacaciones', subtract: false },
-    { name: 'Festivo', subtract: false },
-    { name: 'Enfermo', subtract: false },
-    { name: 'Médico', subtract: false },
-    { name: 'Asuntos propios', subtract: true }
+    { name: 'Vacaciones', subtract: false, abbr: 'VAC', color: '#5E6B48' },
+    { name: 'Festivo', subtract: false, abbr: 'FES', color: '#9A5634' },
+    { name: 'Enfermo', subtract: false, abbr: 'ENF', color: '#7A5F6C' },
+    { name: 'Médico', subtract: false, abbr: 'MED', color: '#55657A' },
+    { name: 'Asuntos propios', subtract: true, abbr: 'AP', color: '#8A6237' }
   ];
+  const ABS_EXTRA = ['#6B6B4A', '#5F7A78', '#7A6A58', '#6B5E7A'];
+  function absLook(name) {
+    const t = (S.settings.absTypes || []).find((x) => x.name === name) || {};
+    const d = DEFAULT_ABS.find((x) => x.name === name) || {};
+    return { abbr: (t.abbr || d.abbr || name.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ]/g, '').slice(0, 3)).toUpperCase(), color: t.color || d.color || ABS_EXTRA[hash(name) % ABS_EXTRA.length] };
+  }
+  const absPill = (name) => { const l = absLook(name); return `<span class="pill" style="background:${l.color}" title="${esc(name)}">${esc(l.abbr)}</span>`; };
   function defaults() {
     return {
       app: 'Jornada', version: 1,
@@ -592,9 +599,10 @@
     const week = Array.from({ length: 7 }, (_, i) => addDays(mon, i)).map((d) => {
       const y = day(d);
       let sub = '—', abs = false;
-      if (y.abs.length && !y.worked) { sub = y.abs[0].type === 'Vacaciones' ? 'Vacac.' : y.abs[0].type.slice(0, 7); abs = true; }
-      else if (y.worked) sub = fnum(y.worked, 2);
-      return `<button class="wd ${d === date ? 'on' : ''} ${d === todayISO() ? 'today' : ''} ${isWeekday(d) ? '' : 'we'}" data-go="#/hoy?d=${d}" aria-label="${DIAS[dow(d)]} ${parse(d).getDate()}, ${sub}"><span class="d">${DIA1[dow(d)]}</span><span class="n">${parse(d).getDate()}</span><span class="s ${abs ? 'abs' : ''}">${sub}</span></button>`;
+      let label = sub;
+      if (y.abs.length && !y.worked) { sub = absPill(y.abs[0].type); label = y.abs.map((a) => a.type).join(', '); abs = true; }
+      else if (y.worked) { sub = fnum(y.worked, 2); label = fh(y.worked); }
+      return `<button class="wd ${d === date ? 'on' : ''} ${d === todayISO() ? 'today' : ''} ${isWeekday(d) ? '' : 'we'}" data-go="#/hoy?d=${d}" aria-label="${DIAS[dow(d)]} ${parse(d).getDate()}, ${esc(label)}" title="${esc(label)}"><span class="d">${DIA1[dow(d)]}</span><span class="n">${parse(d).getDate()}</span><span class="s ${abs ? 'abs' : ''}">${sub}</span></button>`;
     }).join('');
 
     const prog = x.expected ? Math.min(100, (x.worked / x.expected) * 100) : (x.worked ? 100 : 0);
@@ -626,7 +634,7 @@
     const ticks = [8, 10, 12, 14, 16, 18, 20].map((h) => `<span>${h}:00</span>`).join('');
     const absRows = x.abs.map((a) => `
       <div class="entry abs"><span class="t">${a.hours == null ? 'Día completo' : fh(a.hours)}</span>
-        <div style="min-width:0"><div class="p"><span>${esc(a.type)}${a.type === 'Vacaciones' ? ' ' + (a.vacYear || date.slice(0, 4)) : ''}</span></div><div class="sub">${esc(a.note || (absType(a.type).subtract ? 'Resta de la bolsa' : 'No resta de la bolsa'))}</div></div>
+        <div style="min-width:0"><div class="p">${absPill(a.type)}<span>${esc(a.type)}${a.type === 'Vacaciones' ? ' ' + (a.vacYear || date.slice(0, 4)) : ''}</span></div><div class="sub">${esc(a.note || (absType(a.type).subtract ? 'Resta de la bolsa' : 'No resta de la bolsa'))}</div></div>
         <span></span>
         <div class="acts"><button class="btn ghost icon" data-act="edit-abs" data-id="${a.id}" aria-label="Editar ausencia">${ICON.edit}</button><button class="btn ghost icon" data-act="del-abs" data-id="${a.id}" aria-label="Quitar ausencia">${ICON.del}</button></div></div>`).join('');
     const rows = x.entries.map((e) => `
@@ -1034,7 +1042,7 @@
     const years = index().years;
     const dots = Array.from({ length: Math.max(vt, Math.ceil(vu.n)) }, (_, i) => `<i class="${i < vu.n ? 'u' : ''}"></i>`).join('');
     const groupHtml = [...groups.entries()].map(([t, g]) => `
-      <div class="card pad"><div class="row between"><h2>${esc(t)}</h2><span class="small muted">${g.length} día${g.length === 1 ? '' : 's'}${absType(t).subtract ? ' · resta de la bolsa' : ''}</span></div>
+      <div class="card pad"><div class="row between"><h2 style="display:flex;gap:10px;align-items:center">${absPill(t)}${esc(t)}</h2><span class="small muted">${g.length} día${g.length === 1 ? '' : 's'}${absType(t).subtract ? ' · resta de la bolsa' : ''}</span></div>
         <div class="list">${g.map((a) => `<div class="entry"><span class="t">${DIAS3[dow(a.date)]} ${shortDate(a.date)} ${a.date.slice(0, 4)}</span><div style="min-width:0"><div class="sub" style="color:var(--ink)">${esc(a.note || '')}${a.type === 'Vacaciones' && a.vacYear && a.vacYear !== +a.date.slice(0, 4) ? 'Vacaciones de ' + a.vacYear : ''}</div></div><span class="small muted">${a.hours == null ? 'Día completo' : fh(a.hours)}</span><div class="acts"><button class="btn ghost icon" data-act="edit-abs" data-id="${a.id}" aria-label="Editar">${ICON.edit}</button><button class="btn ghost icon" data-act="del-abs" data-id="${a.id}" aria-label="Quitar">${ICON.del}</button></div></div>`).join('')}</div></div>`).join('');
     return `
       <div class="head"><div><p class="eyebrow">Festivos, vacaciones y bajas</p><h1>Ausencias ${y}</h1></div>
@@ -1219,8 +1227,8 @@
           <div class="stepper"><button class="btn icon" data-act="vac" data-d="-1" aria-label="Un día menos">−</button><output class="num">${s.vacDays} días</output><button class="btn icon" data-act="vac" data-d="1" aria-label="Un día más">+</button></div>
           <span class="xs muted">Para un año concreto, ajústalo en Ausencias.</span>
           <h2 style="margin-top:10px">Tipos de ausencia</h2>
-          <span class="small muted">Por defecto no restan de la bolsa. Marca «Resta» en los que se descuentan de tus horas (como Asuntos propios en tu Excel).</span>
-          <div>${s.absTypes.map((t, i) => `<div class="row between" style="border-top:1px solid var(--soft);padding:4px 0"><span>${esc(t.name)}</span><span class="row"><label class="switch small"><input type="checkbox" data-act="abs-sub" data-i="${i}" ${t.subtract ? 'checked' : ''}> Resta</label>${DEFAULT_ABS.some((d) => d.name === t.name) ? '' : `<button class="btn ghost icon" data-act="abs-type-del" data-i="${i}" aria-label="Quitar tipo">${ICON.del}</button>`}</span></div>`).join('')}</div>
+          <span class="small muted">Cada tipo tiene una abreviatura de hasta 3 letras y un color, que se ven en la tira de días. Por defecto no restan de la bolsa. Marca «Resta» en los que se descuentan de tus horas (como Asuntos propios en tu Excel).</span>
+          <div>${s.absTypes.map((t, i) => `<div class="row between" style="border-top:1px solid var(--soft);padding:4px 0;flex-wrap:nowrap"><span style="display:flex;gap:8px;align-items:center;min-width:0">${absPill(t.name)}<span class="ell">${esc(t.name)}</span></span><span class="row" style="flex-wrap:nowrap;gap:6px"><input class="input" style="width:62px;min-height:36px;padding:4px 6px;text-transform:uppercase;text-align:center" maxlength="3" value="${esc(absLook(t.name).abbr)}" data-act="abs-abbr" data-i="${i}" aria-label="Abreviatura de ${esc(t.name)}"><input type="color" value="${absLook(t.name).color}" data-act="abs-color" data-i="${i}" aria-label="Color de ${esc(t.name)}" style="width:32px;height:32px;border:0;background:none;padding:0"><label class="switch small"><input type="checkbox" data-act="abs-sub" data-i="${i}" ${t.subtract ? 'checked' : ''}> Resta</label>${DEFAULT_ABS.some((d) => d.name === t.name) ? '' : `<button class="btn ghost icon" data-act="abs-type-del" data-i="${i}" aria-label="Quitar tipo">${ICON.del}</button>`}</span></div>`).join('')}</div>
           <div class="row"><input class="input" id="newabs" placeholder="Nuevo tipo (p. ej. Formación)" style="max-width:260px"><button class="btn sm" data-act="abs-type-add">Añadir</button></div>
         </div>
       </div>
@@ -1421,6 +1429,8 @@
     else if (act === 'proj-arch') { if (el.checked) p.set('a', '1'); else p.delete('a'); go('#/proyectos?' + p.toString()); }
     else if (act === 'proj-color') { const n = el.getAttribute('data-n'); S.projects[n] = Object.assign({}, S.projects[n] || {}, { color: el.value }); persist(); rerender(); }
     else if (act === 'abs-year') go('#/ausencias?y=' + el.value);
+    else if (act === 'abs-abbr') { const v = el.value.trim().toUpperCase().slice(0, 3); if (v) { S.settings.absTypes[+el.getAttribute('data-i')].abbr = v; persist(); rerender(); } }
+    else if (act === 'abs-color') { S.settings.absTypes[+el.getAttribute('data-i')].color = el.value; persist(); rerender(); }
     else if (act === 'abs-sub') { S.settings.absTypes[+el.getAttribute('data-i')].subtract = el.checked; persist(); rerender(); }
     else if (act === 'timer-max') { S.settings.timerMax = +el.value; persist(); }
     else if (act === 'autosave') { S.settings.autosave = el.checked; persist(); }

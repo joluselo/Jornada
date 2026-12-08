@@ -90,7 +90,9 @@ textarea.input{min-height:64px;resize:vertical}
 .wd.today{border-color:var(--moss)}
 .wd.on{background:var(--ink);border-color:var(--ink);color:#FBF8F3}
 .wd.on .d,.wd.on .s{color:#D9D0C2}
-.wd .s.abs{color:var(--clay)} .wd.on .s.abs{color:#E8B996}
+.wd .s{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 2px}
+.pill{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.04em;line-height:16px;padding:0 5px;border-radius:5px;color:#fff;vertical-align:middle;flex:none}
+.wd.on .pill{box-shadow:0 0 0 1.5px #FBF8F3}
 
 /* Timeline & entries */
 .timeline{position:relative;height:28px;border-radius:8px;background:var(--soft);overflow:hidden}
