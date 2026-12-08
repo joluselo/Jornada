@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '17';
+  const APP_VERSION = '18';
   // ───────────────────────── Utilidades ─────────────────────────
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -838,6 +838,39 @@
     }
     return removed;
   }
+  /* Desplazar: las tareas que empiezan en o después del nuevo tramo se mueven hacia delante, manteniendo duración y huecos */
+  function shiftPlan(rec, excludeId) {
+    const same = S.entries.filter((x) => x.date === rec.date && x.id !== excludeId);
+    const after = same.filter((x) => x.start >= rec.start - EPS).sort((a, b) => a.start - b.start);
+    if (!after.length || after[0].start >= rec.end - EPS) return null;
+    const delta = rec.end - after[0].start;
+    const before = same.filter((x) => x.start < rec.start - EPS && x.end > rec.start + EPS); // se recortan al inicio del nuevo
+    return { delta, moves: after.map((x) => ({ x, start: x.start + delta, end: x.end + delta })), trims: before };
+  }
+  function shiftDialog(rec, existing, commit) {
+    const id = existing ? existing.id : null;
+    const plan = shiftPlan(rec, id);
+    const h = S.settings.horario, m2 = toH(h.m2), t1 = toH(h.t1), t2 = toH(h.t2);
+    const warn = [];
+    for (const m of plan.moves) {
+      if (m.end > 24) warn.push(`${esc(m.x.project)} pasaría de medianoche`);
+      else if (m.end > t2 + EPS && m.x.end <= t2 + EPS) warn.push(`${esc(m.x.project)} terminaría a las ${hm(m.end)}, después de tu salida (${h.t2})`);
+      if (m.start < t1 - EPS && m.end > m2 + EPS && !(m.x.start < t1 - EPS && m.x.end > m2 + EPS)) warn.push(`${esc(m.x.project)} ocuparía la pausa de mediodía (${h.m2}–${h.t1})`);
+    }
+    const over = plan.moves.some((m) => m.end > 24);
+    openDialog(`<h2>Desplazar las siguientes</h2>
+      <p>Se añade ${hm(rec.start)}–${hm(rec.end)} · ${esc(rec.project)} y las tareas posteriores se mueven <strong>${fh(plan.delta)}</strong> más tarde, con la misma duración:</p>
+      <ul>${plan.trims.map((x) => `<li>${hm(x.start)}–${hm(x.end)} → ${hm(x.start)}–${hm(rec.start)} · ${esc(x.project)} <span class="muted">(se recorta)</span></li>`).join('')}${plan.moves.map((m) => `<li>${hm(m.x.start)}–${hm(m.x.end)} → <strong>${hm(m.start)}–${hm(m.end)}</strong> · ${esc(m.x.project)}</li>`).join('')}</ul>
+      ${warn.length ? `<div class="note"><strong class="neg">Ojo:</strong> ${warn.join('; ')}.</div>` : ''}
+      <div class="row end" style="margin-top:16px"><button class="btn ghost" data-close>Cancelar</button><button class="btn primary" id="sh-ok" ${over ? 'disabled' : ''}>Desplazar</button></div>`,
+    (dlg) => {
+      $('#sh-ok', dlg).onclick = () => {
+        for (const x of plan.trims) x.end = rec.start;
+        for (const m of plan.moves) { m.x.start = round2(m.start); m.x.end = round2(m.end); }
+        closeDialog(); commit(rec); toast('Desplazadas ' + plan.moves.length + ' tarea' + (plan.moves.length === 1 ? '' : 's') + ' ' + fh(plan.delta));
+      };
+    });
+  }
   /* Guarda un tramo comprobando solapes. Si hay, pregunta cómo ajustarlo. */
   function saveEntry(rec, existing, done) {
     const id = existing ? existing.id : null;
@@ -852,10 +885,13 @@
       <div class="row end" style="margin-top:16px;flex-wrap:wrap">
         <button class="btn ghost" data-close>Cancelar</button>
         <button class="btn" id="ov-other">Recortar ${cs.length === 1 ? 'la otra' : 'las otras'}</button>
+        ${shiftPlan(rec, id) ? '<button class="btn" id="ov-shift">Desplazar las siguientes…</button>' : ''}
         ${fit ? `<button class="btn primary" id="ov-fit">Ajustar a ${hm(fit.start)}–${hm(fit.end)}</button>` : ''}
       </div>`,
     (dlg) => {
       const f = $('#ov-fit', dlg);
+      const sh = $('#ov-shift', dlg);
+      if (sh) sh.onclick = () => shiftDialog(rec, existing, commit);
       if (f) f.onclick = () => { closeDialog(); commit(fit); toast('Ajustada a ' + hm(fit.start) + '–' + hm(fit.end)); };
       $('#ov-other', dlg).onclick = () => { closeDialog(); const rm = trimOthers(rec, id); commit(rec); toast(rm.length ? 'Recortadas; ' + rm.length + ' quedaba' + (rm.length === 1 ? '' : 'n') + ' dentro y se quit' + (rm.length === 1 ? 'ó' : 'aron') : 'Recortada la otra tarea'); };
     });
