@@ -3,6 +3,7 @@
 (function () {
   'use strict';
 
+  const APP_VERSION = '14';
   // ───────────────────────── Utilidades ─────────────────────────
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1251,7 +1252,8 @@
       <div class="row between">
         <button class="btn" data-act="reset">Restablecer (8 h · 22 días)</button>
         <button class="btn danger" data-act="wipe">Borrar todos los datos del navegador</button>
-      </div>`;
+      </div>
+      <p class="xs muted">Jornada · versión ${APP_VERSION}</p>`;
   }
 
   // ───────────────────────── Enrutado y eventos ─────────────────────────
@@ -1793,6 +1795,7 @@
     document.addEventListener('input', onInput);
     document.addEventListener('change', onChange);
     document.addEventListener('keydown', onKey);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => markTruncated());
     window.addEventListener('resize', () => { clearTimeout(markTruncated.t); markTruncated.t = setTimeout(markTruncated, 200); });
     window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
     window.addEventListener('storage', (e) => { if (e.key === KEY) { S = load(); IDX = null; resetBaseline(); rerender(); } });
@@ -1819,7 +1822,15 @@
     window.addEventListener('pagehide', flush);
     // Pide al navegador que no borre los datos guardados por falta de espacio
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
+    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+      // Al publicarse una versión nueva se instala sola y la página se recarga
+      const hadController = !!navigator.serviceWorker.controller;
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; saveDraft(); location.reload(); } });
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+      }).catch(() => {});
+    }
   }
   // expuesto para pruebas
   window.Jornada = { parseExcel, mergeData, mergeStates, restoreFrom, syncNow, _dc: () => DC, _setTok: (t) => { TOK = t; }, get state() { return S; }, day, yearStats, vacUsed };
