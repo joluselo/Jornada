@@ -97,7 +97,7 @@ textarea.input{min-height:64px;resize:vertical}
 .timeline i{position:absolute;top:0;bottom:0;border-radius:4px}
 .ticks{display:flex;justify-content:space-between;font-size:11px;color:var(--stone)}
 .list{display:flex;flex-direction:column}
-.entry{display:grid;grid-template-columns:110px 1fr auto auto;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--soft)}
+.entry{display:grid;grid-template-columns:150px 1fr auto auto;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--soft)}
 .entry:first-child{border-top:0}
 .entry .t{font-size:14px;color:var(--stone)}
 .entry .p{font-weight:600;display:flex;align-items:center;gap:8px;min-width:0}
@@ -146,6 +146,9 @@ textarea.input{min-height:64px;resize:vertical}
 .tbl td.r,.tbl th.r{text-align:right}
 .tbl tr.click{cursor:pointer}.tbl tr.click:hover td{background:var(--surface2)}
 .scroll{overflow-x:auto}
+/* fechas, horas y cifras nunca se parten en dos líneas */
+.entry .t,.entry .h,.entry>.small,.wrow>span:first-child,.wrow>span:last-child,.tbl td.r,.tbl th,.tbl td:first-child,.lab,.chip,.wd,.btn,.stat .big,.eyebrow,.upper,.num{white-space:nowrap}
+.tbl td.wrap{white-space:normal}
 .tbl.compact td{padding:2px 10px;vertical-align:middle}
 .tbl.compact .btn.icon{width:36px;min-height:36px}
 .tbl thead th{position:sticky;top:0;background:var(--surface)}
@@ -177,9 +180,10 @@ dialog h2{margin-bottom:14px}
   .timer .clock{font-size:40px}
   .hide-m{display:none!important}
   .week{flex-wrap:nowrap;gap:4px}
-  .wd{width:auto;flex:1;min-width:40px}
-  .head>.row{width:100%;flex-wrap:nowrap;gap:2px}
-  .head>.row .btn.icon{width:32px;flex:none}
+  .wd{width:auto;flex:1;min-width:0}
+  .week{flex:1;min-width:0}
+  .head>.row.weekrow{width:100%;flex-wrap:nowrap;gap:2px}
+  .head>.row.weekrow .btn.icon{width:30px;flex:none}
   .grid{grid-template-columns:1fr 1fr;gap:12px}
   .grid>.timer{grid-column:1/-1}
   .card{padding:16px}

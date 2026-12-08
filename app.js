@@ -29,6 +29,7 @@
   const DIA1 = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
   const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   const MES1 = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+  const COLL = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   const longDate = (s) => { const d = parse(s); return cap(DIAS[d.getDay()]) + ', ' + d.getDate() + ' de ' + MESES[d.getMonth()]; };
   const shortDate = (s) => { const d = parse(s); return d.getDate() + ' ' + MESES[d.getMonth()].slice(0, 3); };
@@ -638,7 +639,7 @@
     return `
       <div class="head">
         <div><p class="eyebrow">Semana ${isoWeek(date)} · ${MESES[d0.getMonth()]} ${d0.getFullYear()}</p><h1>${longDate(date)}</h1></div>
-        <div class="row" style="gap:6px">
+        <div class="row weekrow" style="gap:6px">
           <button class="btn icon ghost" data-go="#/hoy?d=${addDays(date, -7)}" aria-label="Semana anterior">${ICON.prev}</button>
           <div class="week">${week}</div>
           <button class="btn icon ghost" data-go="#/hoy?d=${addDays(date, 7)}" aria-label="Semana siguiente">${ICON.next}</button>
@@ -975,7 +976,9 @@
     }
     if (yr === 'todos') for (const n of Object.keys(S.projects)) if (!agg.has(n)) agg.set(n, { name: n, h: 0, days: new Set(), last: '', first: '' });
     let list = [...agg.values()].filter((a) => (!q || a.name.toLowerCase().includes(q)) && (showArch || !(S.projects[a.name] && S.projects[a.name].archived)));
-    list.sort((a, b) => b.h - a.h);
+    const sortBy = p.get('s') || 'nombre';
+    list.sort(sortBy === 'horas' ? (a, b) => b.h - a.h : sortBy === 'ultimo' ? (a, b) => (b.last > a.last ? 1 : b.last < a.last ? -1 : 0) : (a, b) => COLL.compare(a.name, b.name));
+    const sh = (k, label, cls) => { const q2 = new URLSearchParams(p); q2.set('s', k); return `<th class="${cls || ''}"><a href="#/proyectos?${q2.toString()}" style="color:inherit;${sortBy === k ? 'font-weight:700;text-decoration:none' : 'text-decoration:none'}">${label}${sortBy === k ? ' ↓' : ''}</a></th>`; };
     const total = list.reduce((s, a) => s + a.h, 0);
     const years = index().years;
     return `
@@ -988,7 +991,7 @@
           <label class="switch small"><input type="checkbox" data-act="proj-arch" ${showArch ? 'checked' : ''}> Mostrar archivados</label>
         </div>
         <div class="scroll"><table class="tbl">
-          <thead><tr><th>Proyecto</th><th class="r">Horas</th><th class="r hide-m">Días</th><th class="r hide-m">Desde</th><th class="r">Último</th></tr></thead>
+          <thead><tr>${sh('nombre', 'Proyecto')}${sh('horas', 'Horas', 'r')}<th class="r hide-m">Días</th><th class="r hide-m">Desde</th>${sh('ultimo', 'Último', 'r')}</tr></thead>
           <tbody>${list.map((a) => `<tr class="click" data-go="#/proyectos?n=${encodeURIComponent(a.name)}" tabindex="0"><td><span style="display:inline-flex;gap:8px;align-items:center"><span class="dot" style="background:${colorOf(a.name)}"></span>${esc(a.name)}${S.projects[a.name] && S.projects[a.name].archived ? ' <span class="xs muted">archivado</span>' : ''}</span></td><td class="r num">${fnum(a.h, 1)}</td><td class="r num hide-m">${a.days.size}</td><td class="r hide-m">${a.first && a.first !== '9999' ? shortDate(a.first) + ' ' + a.first.slice(2, 4) : '—'}</td><td class="r">${a.last ? shortDate(a.last) + ' ' + a.last.slice(2, 4) : '—'}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Sin proyectos.</td></tr>'}</tbody>
         </table></div>
       </div>`;
@@ -1146,7 +1149,7 @@
     const use = taskUsage();
     const arch = new Set(S.settings.tasksArchived || []);
     const all = new Set([...S.settings.tasks, ...use.keys()]);
-    const act = [...all].filter((t) => !arch.has(t)).sort((a, b) => (use.get(b) || 0) - (use.get(a) || 0) || a.localeCompare(b));
+    const act = [...all].filter((t) => !arch.has(t)).sort((a, b) => COLL.compare(a, b));
     const ar = [...arch].filter((t) => all.has(t) || use.has(t)).sort();
     const row = (t, archived) => `<tr><td>${esc(t)}</td><td class="r num">${use.get(t) || 0}</td><td class="r" style="white-space:nowrap">${archived
       ? `<button class="btn sm" data-act="task-restore" data-t="${esc(t)}">Recuperar</button>`
