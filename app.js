@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '14';
+  const APP_VERSION = '15';
   // ───────────────────────── Utilidades ─────────────────────────
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -253,7 +253,7 @@
     return fileSaveAs();
   }
   async function fileSaveAs() {
-    const suggested = (fileName || 'ControlHoras_' + new Date().getFullYear() + '.json');
+    const suggested = 'ControlHoras_' + todayISO() + '.json';
     if (hasFS) {
       try {
         const h = await window.showSaveFilePicker({ suggestedName: suggested, types: FILE_TYPES });
