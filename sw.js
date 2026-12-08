@@ -1,5 +1,5 @@
 /* Jornada · service worker. Cambia VERSION en cada publicación. */
-const VERSION = '16';
+const VERSION = '17';
 const CACHE = 'jornada-v' + VERSION;
 const FILES = ['./', './index.html', './styles.css?v=' + VERSION, './app.js?v=' + VERSION, './xlsx.js?v=' + VERSION, './icon.svg', './manifest.webmanifest'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))); self.skipWaiting(); });

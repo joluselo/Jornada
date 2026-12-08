@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '16';
+  const APP_VERSION = '17';
   // ───────────────────────── Utilidades ─────────────────────────
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1171,7 +1171,18 @@
         <div class="card"><span class="small muted">Horas imputadas</span><span class="val num">${fh(total, 1)}</span><span class="small muted">${todayISO() >= R.from && todayISO() <= R.to ? 'hasta hoy' : 'en el periodo'}</span></div>
         <div class="card"><span class="small muted">Días trabajados</span><span class="val num">${days}</span><span class="small muted">media ${fh(days ? total / days : 0, 2)} por día</span></div>
         <div class="card"><span class="small muted">Proyectos con horas</span><span class="val num">${pl.length}</span><span class="small muted">${pl.length ? esc(shortProj(pl[0][0])) + ' ' + Math.round((pl[0][1] / total) * 100) + ' %' : ''}</span></div>
-        <div class="card"><span class="small muted">Bolsa del periodo</span><span class="val num ${signCls(bolsaT)}">${sg(bolsaT, 1)}</span><span class="small muted">${[...absC.entries()].map(([k, v]) => v + ' ' + k.toLowerCase()).join(' · ') || 'sin ausencias'}</span></div>
+        <div class="card"><span class="small muted">Bolsa del periodo</span><span class="val num ${signCls(bolsaT)}">${sg(bolsaT, 1)}</span><span class="small muted">${[...absC.entries()].filter(([k]) => per !== 'año' || k !== 'Vacaciones').map(([k, v]) => v + ' ' + k.toLowerCase()).join(' · ') || (per === 'año' ? 'sin otras ausencias' : 'sin ausencias')}</span></div>
+        ${per === 'año' ? (() => {
+          // Vacaciones por año de derecho («Vacaciones AAAA»), no por la fecha en que se disfrutan
+          const Y = +R.from.slice(0, 4); const vu = vacUsed(Y), vt = vacTotal(Y);
+          const vac = S.absences.filter((a) => a.type === 'Vacaciones' && isWeekday(a.date));
+          const fromPrev = vac.filter((a) => a.date.startsWith(String(Y)) && (a.vacYear || +a.date.slice(0, 4)) !== Y);
+          const inNext = vac.filter((a) => (a.vacYear || +a.date.slice(0, 4)) === Y && !a.date.startsWith(String(Y)));
+          const notes = [];
+          if (inNext.length) notes.push(inNext.length + ' disfrutado' + (inNext.length === 1 ? '' : 's') + ' en ' + (Y + 1));
+          if (fromPrev.length) notes.push('+' + fromPrev.length + ' de ' + [...new Set(fromPrev.map((a) => a.vacYear))].join(', ') + ' disfrutado' + (fromPrev.length === 1 ? '' : 's') + ' en ' + Y);
+          return `<div class="card"><span class="small muted">Vacaciones ${Y}</span><span class="val num">${fnum(vu.n, 1)} <small>de ${vt} días</small></span><span class="small muted">${notes.join(' · ') || fnum(Math.max(0, vt - vu.n), 1) + ' disponibles'}</span></div>`;
+        })() : ''}
       </div>
       <div class="grid2">
         <div class="card pad"><div class="row between"><h2>Horas por ${byLbl}</h2><span class="xs muted">línea: ${refTxt}</span></div>
