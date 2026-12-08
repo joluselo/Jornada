@@ -584,12 +584,12 @@
     if (!form || form.date !== date) resetForm(date, form ? { project: form.project, task: form.task } : null);
     const x = day(date);
     const mon = monday(date);
-    const week = Array.from({ length: 7 }, (_, i) => addDays(mon, i)).filter((d, i) => i < 5 || day(d).has || d === date).map((d) => {
+    const week = Array.from({ length: 7 }, (_, i) => addDays(mon, i)).map((d) => {
       const y = day(d);
       let sub = '—', abs = false;
       if (y.abs.length && !y.worked) { sub = y.abs[0].type === 'Vacaciones' ? 'Vacac.' : y.abs[0].type.slice(0, 7); abs = true; }
       else if (y.worked) sub = fnum(y.worked, 2);
-      return `<button class="wd ${d === date ? 'on' : ''} ${d === todayISO() ? 'today' : ''}" data-go="#/hoy?d=${d}" aria-label="${DIAS[dow(d)]} ${parse(d).getDate()}, ${sub}"><span class="d">${DIA1[dow(d)]}</span><span class="n">${parse(d).getDate()}</span><span class="s ${abs ? 'abs' : ''}">${sub}</span></button>`;
+      return `<button class="wd ${d === date ? 'on' : ''} ${d === todayISO() ? 'today' : ''} ${isWeekday(d) ? '' : 'we'}" data-go="#/hoy?d=${d}" aria-label="${DIAS[dow(d)]} ${parse(d).getDate()}, ${sub}"><span class="d">${DIA1[dow(d)]}</span><span class="n">${parse(d).getDate()}</span><span class="s ${abs ? 'abs' : ''}">${sub}</span></button>`;
     }).join('');
 
     const prog = x.expected ? Math.min(100, (x.worked / x.expected) * 100) : (x.worked ? 100 : 0);
@@ -639,7 +639,7 @@
           <div class="week">${week}</div>
           <button class="btn icon ghost" data-go="#/hoy?d=${addDays(date, 7)}" aria-label="Semana siguiente">${ICON.next}</button>
           <label class="hide-m" style="display:flex"><span class="sr" hidden>Ir a fecha</span><input class="input" type="date" value="${date}" data-act="pick-date" aria-label="Ir a fecha" style="width:150px"></label>
-          ${date !== todayISO() ? '<button class="btn sm" data-go="#/hoy">Hoy</button>' : ''}
+          <button class="btn sm hide-m" ${date !== todayISO() ? 'data-go="#/hoy"' : 'disabled'}>Hoy</button>
         </div>
       </div>
 
@@ -856,7 +856,7 @@
         <div class="row">
           <button class="btn icon" data-go="#/semana?d=${addDays(mon, -7)}" aria-label="Semana anterior">${ICON.prev}</button>
           <button class="btn icon" data-go="#/semana?d=${addDays(mon, 7)}" aria-label="Semana siguiente">${ICON.next}</button>
-          ${mon !== monday(todayISO()) ? '<button class="btn" data-go="#/semana">Esta semana</button>' : ''}
+          <button class="btn" ${mon !== monday(todayISO()) ? 'data-go="#/semana"' : 'disabled'}>Esta semana</button>
           <button class="btn" data-act="csv-week" data-from="${mon}" data-to="${sun}">Exportar a Excel</button>
         </div>
       </div>
@@ -1035,8 +1035,8 @@
       <div class="head"><div><p class="eyebrow">Análisis · ${perLbl[per].toLowerCase()}</p><h1>${esc(R.title)}</h1></div>
         <div class="row">
           <div class="chips" role="group" aria-label="Periodo">${Object.keys(perLbl).map((k) => `<button class="chip" aria-pressed="${k === per}" data-go="${link(k, ref)}">${perLbl[k]}</button>`).join('')}</div>
-          ${R.prev ? `<button class="btn icon" data-go="${link(per, R.prev)}" aria-label="Periodo anterior">${ICON.prev}</button><button class="btn icon" data-go="${link(per, R.next)}" aria-label="Periodo siguiente">${ICON.next}</button>` : ''}
-          ${per !== 'total' && !(todayISO() >= R.from && todayISO() <= R.to) ? `<button class="btn" data-go="${link(per, todayISO())}">Actual</button>` : ''}
+          <button class="btn icon" ${R.prev ? `data-go="${link(per, R.prev)}"` : 'disabled'} aria-label="Periodo anterior">${ICON.prev}</button><button class="btn icon" ${R.next ? `data-go="${link(per, R.next)}"` : 'disabled'} aria-label="Periodo siguiente">${ICON.next}</button>
+          <button class="btn" ${per !== 'total' && !(todayISO() >= R.from && todayISO() <= R.to) ? `data-go="${link(per, todayISO())}"` : 'disabled'}>Actual</button>
           <button class="btn" data-act="csv-range" data-from="${R.from}" data-to="${R.to}" data-n="Horas_${fileTag}.csv">Exportar</button>
         </div></div>
       <div class="grid">

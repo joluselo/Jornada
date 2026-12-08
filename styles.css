@@ -61,7 +61,7 @@ h3{margin:0;font-size:15px;font-weight:600}
 .btn.danger{color:var(--clay);border-color:#E3C9B8}
 .btn.sm{min-height:36px;padding:0 12px;font-size:14px}
 .btn.icon{width:44px;padding:0}
-.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn:disabled{opacity:.35;cursor:default}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .row.end{justify-content:flex-end}
 .row.between{justify-content:space-between}
@@ -85,6 +85,8 @@ textarea.input{min-height:64px;resize:vertical}
 .week{display:flex;gap:6px;flex-wrap:wrap}
 .wd{width:56px;min-height:64px;border-radius:12px;border:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:pointer;padding:6px 0}
 .wd .d{font-size:12px;color:var(--stone)} .wd .n{font-weight:600} .wd .s{font-size:11px;color:var(--stone)}
+.wd.we{background:transparent;border-style:dashed}
+.wd.we.on{background:var(--ink);border-style:solid}
 .wd.today{border-color:var(--moss)}
 .wd.on{background:var(--ink);border-color:var(--ink);color:#FBF8F3}
 .wd.on .d,.wd.on .s{color:#D9D0C2}
